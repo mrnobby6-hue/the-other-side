@@ -88,6 +88,13 @@ async function api(req, url) {
       cakes: (db.cakes || []).filter(c => !['done', 'cancelled'].includes(c.status))
     };
   }
+  if (M === 'POST' && p === '/api/web-orders') {
+    const b = await body(req);
+    limit(req, 'web', 10, 60 * 60e3);
+    const o = core.placeOrder(db, b, newId(), 'web'); save();
+    console.log(`New website order #${o.number} from ${o.customer.name}`);
+    return o;
+  }
   if (M === 'GET' && p === '/api/menu') return core.menuOf(db);
   if (M === 'POST' && p === '/api/desk/menu') {
     staff(req);

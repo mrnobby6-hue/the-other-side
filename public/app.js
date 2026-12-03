@@ -34,6 +34,7 @@ const api = DEMO ? {
   availability: async (d, t) => ({ booked: Core.booked(mem, d, t) }),
   reserve: async b => keep(Core.reserve(mem, b, rid())),
   cake: async b => keep(Core.cake(mem, b, rid())),
+  webOrder: async b => keep(Core.placeOrder(mem, b, rid(), 'web')),
   menu: async () => structuredClone(Core.menuOf(mem)),
   saveItem: async b => keep(Core.saveItem(mem, b, rid())),
   delItem: async id => { Core.deleteItem(mem, id); keep({}); },
@@ -48,6 +49,7 @@ const api = DEMO ? {
   availability: (d, t) => http(`/api/availability?date=${d}&time=${t}`),
   reserve: b => http('/api/reservations', 'POST', b),
   cake: b => http('/api/cakes', 'POST', b),
+  webOrder: b => http('/api/web-orders', 'POST', b),
   menu: () => http('/api/menu'),
   saveItem: b => http('/api/desk/menu', 'POST', b),
   delItem: id => http('/api/desk/menu/' + id, 'DELETE'),
@@ -60,6 +62,7 @@ const params = new URLSearchParams(location.search);
 let table = !DEMO && params.get('t') ? { id: Number(params.get('t')), key: params.get('k') || '' } : null;
 let cart = {}, timer = null, view = 0;
 const app = $('#app');
+const where = o => o.table ? 'Table ' + o.table : 'Pickup';
 const every = (ms, fn) => { clearInterval(timer); timer = setInterval(fn, ms); fn(); };
 
 /* ---------- shared pieces ---------- */
@@ -138,7 +141,7 @@ function home() {
       <div class="actions"><a class="btn" href="#home" data-go="menu">Browse the counter</a><a class="btn ghost" href="#home" data-go="cake">Plan a cake</a></div>
     </div></div></div>
     <div class="wrap"><ul class="signals"><li><small>Doors open daily</small><b>${C.open}</b></li><li><small>Sourdough rhythm</small><b>${esc(C.sourdough)}</b></li><li><small>Seating</small><b>${C.tables.length} tables, ${C.tables.reduce((n, t) => n + t.seats, 0)} seats</b></li></ul></div></section>
-  ${chapter('menu', '01', `<h2>On the counter</h2>${menuBlock(false)}`)}
+  ${chapter('menu', '01', `<h2>On the counter</h2><p class="sub">Order ahead for pickup and pay when you collect. Sitting in? Scan the code on your table instead.</p><div id="webtrack"></div>${menuBlock(true)}`)}
   <section class="how"><div class="wrap"><h2>Order from your table</h2><ol>
     <li><h3>Scan</h3><p>Point your phone camera at the QR code on your table.</p></li>
     <li><h3>Choose</h3><p>Pick your coffee and food, and add a note if you like.</p></li>
@@ -171,8 +174,9 @@ function home() {
   <footer id="visit"><div class="wrap"><div><h2>Baked for the first good thing.</h2><p>${esc(C.tagline)}</p></div>
     <div><h3>Visit</h3><p>${esc(C.address)}</p><p>${esc(C.phone)}</p></div>
     <div><h3>Opening hours</h3><p>Every day from ${C.open}<br>Last table booking ${C.lastBooking}</p></div>
-    <div><h3>Staff</h3><p><a href="#desk">Front desk</a><br><a href="#qr">Table QR codes</a></p></div></div></footer>`;
-  wireTabs(); wireBooking(); dress();
+    <div><h3>Staff</h3><p><a href="#desk">Front desk</a><br><a href="#qr">Table QR codes</a></p></div></div></footer>
+  <button class="cart btn" id="cart" hidden></button><dialog id="sheet"></dialog>`;
+  wireTabs(); wireBooking(); dress(); steppers(); $('#cart').onclick = reviewWeb; every(5000, webTrack);
   $('#cakef').onsubmit = async e => {
     e.preventDefault();
     const f = e.target, b = $('button', f); $('#cerr').textContent = ''; b.disabled = true;
@@ -253,6 +257,34 @@ function steppers() {
   const c = $('#cart'), n = lines().reduce((s, l) => s + l.qty, 0);
   c.hidden = !n; c.textContent = `Review order · ${n} item${n > 1 ? 's' : ''} · ${money(sum())}`;
 }
+function reviewWeb() {
+  const d = $('#sheet');
+  d.innerHTML = `<h2>Your pickup order</h2><ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
+    <label>Your name<input id="wname" autocomplete="name" maxlength="60"></label>
+    <label>Phone<input id="wphone" type="tel" autocomplete="tel" maxlength="25"></label>
+    <label>Pickup<select id="wpick"><option>As soon as possible</option><option>In 15 minutes</option><option>In 30 minutes</option><option>In 1 hour</option></select></label>
+    <label>Note for the kitchen<textarea id="onote" maxlength="200" placeholder="Less sugar, no chilli…"></textarea></label><p class="error" id="oerr" role="alert"></p>
+    <div class="actions"><button class="btn" id="send">Send order to desk</button><button class="btn ghost" id="back">Add more</button></div><p><small>You pay when you collect. We may phone you to confirm.</small></p>`;
+  d.showModal();
+  $('#back').onclick = () => d.close();
+  $('#send').onclick = async () => {
+    const b = $('#send'); b.disabled = true; b.textContent = 'Sending…';
+    try {
+      const o = await api.webOrder({ name: $('#wname').value, phone: $('#wphone').value, pickup: $('#wpick').value, note: $('#onote').value, items: lines().map(l => ({ id: l.id, qty: l.qty })) });
+      store.set('web', [...(store.get('web') || []), o.id].slice(-5));
+      cart = {}; d.close(); steppers(); webTrack(); $('#webtrack').scrollIntoView({ block: 'center' }); toast(`Order #${o.number} is at the desk`);
+    } catch (e) { $('#oerr').textContent = e.message; b.disabled = false; b.textContent = 'Send order to desk'; }
+  };
+}
+async function webTrack() {
+  const mine = view, ids = store.get('web') || [];
+  const got = await Promise.all(ids.map(id => api.getOrder(id).catch(() => null)));
+  const box = $('#webtrack'); if (!box || mine !== view) return;
+  const steps = ['new', 'preparing', 'served'], names = ['Received', 'Preparing', 'Ready'];
+  box.innerHTML = got.filter(o => o && o.source === 'website' && o.status !== 'paid' && Date.now() - o.createdAt < 6 * 3600e3).reverse().map(o =>
+    `<article class="track"><div><b>Your order #${o.number}</b><span>${money(o.total)}</span></div><p>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}</p>
+    ${o.status === 'cancelled' ? '<p class="error">Cancelled. Please phone us.</p>' : `<ol>${names.map((n, i) => `<li class="${i <= steps.indexOf(o.status) ? 'on' : ''}">${n}</li>`).join('')}</ol>`}</article>`).join('');
+}
 function review() {
   const d = $('#sheet');
   d.innerHTML = `<h2>Table ${table.id} order</h2><ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
@@ -320,7 +352,7 @@ async function refresh() {
     const cakes = (data.cakes || []).filter(c => !seen.has(c.id));
     if (orders.length || bookings.length || cakes.length) {
       beep();
-      toast([...orders.map(o => `Table ${o.table} ordered online: ${o.items.map(i => `${i.qty} × ${i.name}`).join(', ')}`), ...bookings.map(r => `New booking: table ${r.table}, ${r.date} ${r.time}`), ...cakes.map(c => `New cake request for ${c.date}`)].join(' | '));
+      toast([...orders.map(o => `${o.customer ? 'Website order from ' + o.customer.name : 'Table ' + o.table + ' ordered online'}: ${o.items.map(i => `${i.qty} × ${i.name}`).join(', ')}`), ...bookings.map(r => `New booking: table ${r.table}, ${r.date} ${r.time}`), ...cakes.map(c => `New cake request for ${c.date}`)].join(' | '));
     }
   }
   seen = ids;
@@ -338,14 +370,14 @@ async function refresh() {
   }).join('');
   const col = (title, status, next, label) => {
     const list = data.orders.filter(o => o.status === status);
-    return `<section><h3>${title} <span>${list.length}</span></h3>${list.map(o => `<article class="ticket ${status}"><header><b>Table ${o.table}</b><span>#${o.number} · ${ago(o.createdAt)}</span></header>
-      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : 'Online (QR)'}</em><ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
+    return `<section><h3>${title} <span>${list.length}</span></h3>${list.map(o => `<article class="ticket ${status}"><header><b>${where(o)}</b><span>#${o.number} · ${ago(o.createdAt)}</span></header>
+      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : o.source === 'website' ? 'Website order' : 'Online (QR)'}</em>${o.customer ? `<p class="cust"><b>${esc(o.customer.name)}</b> · ${esc(o.customer.phone)}<br>${esc(o.pickup || '')}</p>` : ''}<ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
       <div><button class="btn small" data-k="orders" data-id="${o.id}" data-s="${next}">${label}</button>${status !== 'served' ? `<button class="link" data-k="orders" data-id="${o.id}" data-s="cancelled">Cancel</button>` : ''}</div></article>`).join('') || '<p class="none">Nothing here.</p>'}</section>`;
   };
   $('#cols').innerHTML = col('New', 'new', 'preparing', 'Start preparing') + col('Preparing', 'preparing', 'served', 'Mark served') + col('Served', 'served', 'paid', 'Mark paid');
   const done = data.orders.filter(o => ['paid', 'cancelled'].includes(o.status)).sort((a, b) => b.createdAt - a.createdAt);
   const paidTotal = done.filter(o => o.status === 'paid').reduce((t, o) => t + o.total, 0);
-  $('#hist').innerHTML = done.length ? `<p><b>Paid in the last 24 hours: ${money(paidTotal)}</b></p><ul class="bookings">${done.map(o => `<li><div><b>#${o.number} · Table ${o.table} · ${new Date(o.createdAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })} · ${money(o.total)}</b><span>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</span></div><em>${o.status}</em></li>`).join('')}</ul>` : '<p class="none">Nothing yet. Orders marked paid or cancelled appear here.</p>';
+  $('#hist').innerHTML = done.length ? `<p><b>Paid in the last 24 hours: ${money(paidTotal)}</b></p><ul class="bookings">${done.map(o => `<li><div><b>#${o.number} · ${where(o)} · ${new Date(o.createdAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })} · ${money(o.total)}</b><span>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</span></div><em>${o.status}</em></li>`).join('')}</ul>` : '<p class="none">Nothing yet. Orders marked paid or cancelled appear here.</p>';
   const rs = data.reservations.filter(r => !['done', 'cancelled'].includes(r.status)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   const step = { pending: ['confirmed', 'Confirm'], confirmed: ['seated', 'Guests arrived'], seated: ['done', 'Finished'] };
   $('#res').innerHTML = rs.length ? `<ul class="bookings">${rs.map(r => `<li><div><b>${r.date} · ${r.time} · Table ${r.table}</b><span>${esc(r.name)}, ${r.guests} guests, ${esc(r.phone)} · code ${esc(r.code)}${r.note ? ' · ' + esc(r.note) : ''}</span></div><em class="${r.status}">${r.status}</em>
@@ -448,7 +480,7 @@ async function qrPage() {
 
 /* ---------- routing ---------- */
 async function route() {
-  const mine = ++view; clearInterval(timer); last = ''; document.title = C.name;
+  const mine = ++view; cart = {}; clearInterval(timer); last = ''; document.title = C.name;
   const h = location.hash.slice(1);
   if (h !== 'qr') { try { menu = await api.menu(); } catch {} if (mine !== view) return; }
   if (h === 'desk') desk(); else if (h === 'qr') qrPage(); else if (table && !DEMO || h === 'order') ordering(); else home();

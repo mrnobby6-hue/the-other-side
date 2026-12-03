@@ -89,3 +89,5 @@ footer h2{max-width:12ch}footer .wrap{grid-template-columns:2fr 1fr 1fr 1fr}
 #entry.wide{width:min(860px,calc(100% - 24px))}#entry .mrow{display:grid;grid-template-columns:minmax(0,1fr) 96px auto auto auto;gap:8px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}#entry .mrow .from{grid-column:1/-1;justify-self:start;margin:0}.chk{flex-direction:row;align-items:center;gap:6px;white-space:nowrap}.chk input{width:auto}
 #entry h3{margin:18px 0 4px}#madd{border-bottom:2px solid var(--ink);padding-bottom:12px}
 @media(max-width:600px){#entry .mrow{grid-template-columns:minmax(0,1fr) 96px}}
+
+.cust{margin:8px 0 0;overflow-wrap:anywhere}
