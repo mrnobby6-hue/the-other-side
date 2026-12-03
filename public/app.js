@@ -294,7 +294,7 @@ function desk() {
   if (!DEMO && !pin) return login();
   seen = null;
   app.innerHTML = `${demoBar()}<header class="thead"><div class="wrap"><span class="logo"><i></i>Front desk</span><span><button class="btn small" id="manual">Add order</button> <button class="btn small ghost" id="medit">Edit menu</button> <button class="btn small ghost" id="sound">${audio ? 'Sound is on' : 'Turn on sound'}</button> <a class="btn small ghost" href="#qr">QR codes</a></span></div></header>
-    <main class="wrap deskm"><p class="error" id="derr" role="alert"></p><h2>Orders</h2><div class="cols" id="cols"></div><h2>Tables</h2><div class="floor live" id="map"></div><h2>Reservations</h2><div id="res"></div><h2>Cake requests</h2><div id="cakes"></div></main><dialog id="entry" aria-label="Add order"></dialog>`;
+    <main class="wrap deskm"><p class="error" id="derr" role="alert"></p><h2>Orders</h2><div class="cols" id="cols"></div><h2>Finished orders</h2><div id="hist"></div><h2>Tables</h2><div class="floor live" id="map"></div><h2>Reservations</h2><div id="res"></div><h2>Cake requests</h2><div id="cakes"></div></main><dialog id="entry" aria-label="Add order"></dialog>`;
   $('#manual').onclick = manualOrder;
   $('#medit').onclick = menuEditor;
   $('#sound').onclick = e => { audio = audio || new AudioContext(); audio.resume(); e.target.textContent = 'Sound is on'; beep(); };
@@ -343,6 +343,9 @@ async function refresh() {
       <div><button class="btn small" data-k="orders" data-id="${o.id}" data-s="${next}">${label}</button>${status !== 'served' ? `<button class="link" data-k="orders" data-id="${o.id}" data-s="cancelled">Cancel</button>` : ''}</div></article>`).join('') || '<p class="none">Nothing here.</p>'}</section>`;
   };
   $('#cols').innerHTML = col('New', 'new', 'preparing', 'Start preparing') + col('Preparing', 'preparing', 'served', 'Mark served') + col('Served', 'served', 'paid', 'Mark paid');
+  const done = data.orders.filter(o => ['paid', 'cancelled'].includes(o.status)).sort((a, b) => b.createdAt - a.createdAt);
+  const paidTotal = done.filter(o => o.status === 'paid').reduce((t, o) => t + o.total, 0);
+  $('#hist').innerHTML = done.length ? `<p><b>Paid in the last 24 hours: ${money(paidTotal)}</b></p><ul class="bookings">${done.map(o => `<li><div><b>#${o.number} · Table ${o.table} · ${new Date(o.createdAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })} · ${money(o.total)}</b><span>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</span></div><em>${o.status}</em></li>`).join('')}</ul>` : '<p class="none">Nothing yet. Orders marked paid or cancelled appear here.</p>';
   const rs = data.reservations.filter(r => !['done', 'cancelled'].includes(r.status)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   const step = { pending: ['confirmed', 'Confirm'], confirmed: ['seated', 'Guests arrived'], seated: ['done', 'Finished'] };
   $('#res').innerHTML = rs.length ? `<ul class="bookings">${rs.map(r => `<li><div><b>${r.date} · ${r.time} · Table ${r.table}</b><span>${esc(r.name)}, ${r.guests} guests, ${esc(r.phone)} · code ${esc(r.code)}${r.note ? ' · ' + esc(r.note) : ''}</span></div><em class="${r.status}">${r.status}</em>
