@@ -19,6 +19,7 @@ const secret = load('secret.json', () => {
 const PIN = process.env.DESK_PIN || secret.pin;
 const db = load('db.json', core.empty);
 const save = () => write('db.json', db);
+if (!db.menu) { db.menu = JSON.parse(JSON.stringify(core.menu)); save(); }
 
 const tableKey = t => crypto.createHmac('sha256', secret.key).update('table:' + t).digest('hex').slice(0, 10);
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -71,20 +72,39 @@ async function api(req, url) {
     console.log(`New reservation ${r.code} for table ${r.table} on ${r.date} ${r.time}`);
     return r;
   }
+  if (M === 'POST' && p === '/api/cakes') {
+    const b = await body(req);
+    limit(req, 'cake', 8, 60 * 60e3);
+    const c = core.cake(db, b, newId()); save();
+    console.log(`New cake request for ${c.date}`);
+    return c;
+  }
   if (M === 'GET' && p === '/api/desk') {
     staff(req);
     const today = core.now().date, recent = Date.now() - 24 * 3600e3;
     return {
       orders: db.orders.filter(o => o.createdAt > recent || !['paid', 'cancelled'].includes(o.status)),
-      reservations: db.reservations.filter(r => r.date >= today)
+      reservations: db.reservations.filter(r => r.date >= today),
+      cakes: (db.cakes || []).filter(c => !['done', 'cancelled'].includes(c.status))
     };
+  }
+  if (M === 'GET' && p === '/api/menu') return core.menuOf(db);
+  if (M === 'POST' && p === '/api/desk/menu') {
+    staff(req);
+    const it = core.saveItem(db, await body(req), newId()); save();
+    return it;
+  }
+  if (M === 'DELETE' && (m = p.match(/^\/api\/desk\/menu\/(\w+)$/))) {
+    staff(req);
+    core.deleteItem(db, m[1]); save();
+    return { ok: true };
   }
   if (M === 'POST' && p === '/api/desk/orders') {
     staff(req);
     const o = core.placeOrder(db, await body(req), newId(), 'desk'); save();
     return o;
   }
-  if (M === 'PATCH' && (m = p.match(/^\/api\/desk\/(orders|reservations)\/(\w+)$/))) {
+  if (M === 'PATCH' && (m = p.match(/^\/api\/desk\/(orders|reservations|cakes)\/(\w+)$/))) {
     staff(req);
     const b = await body(req);
     const row = core.setStatus(db, m[1], m[2], b.status); save(); return row;

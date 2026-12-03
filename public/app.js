@@ -1,5 +1,6 @@
 (() => {
-const { config: C, menu } = Core;
+const { config: C } = Core;
+let menu = Core.menu;
 const DEMO = !!window.DEMO;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -32,6 +33,10 @@ const api = DEMO ? {
   getOrder: async id => { const o = mem.orders.find(x => x.id === id); if (!o) throw Object.assign(new Error('Order not found.'), { status: 404 }); return structuredClone(o); },
   availability: async (d, t) => ({ booked: Core.booked(mem, d, t) }),
   reserve: async b => keep(Core.reserve(mem, b, rid())),
+  cake: async b => keep(Core.cake(mem, b, rid())),
+  menu: async () => structuredClone(Core.menuOf(mem)),
+  saveItem: async b => keep(Core.saveItem(mem, b, rid())),
+  delItem: async id => { Core.deleteItem(mem, id); keep({}); },
   desk: async () => structuredClone(mem),
   status: async (k, id, s) => keep(Core.setStatus(mem, k, id, s)),
   qr: async () => ({ base: 'https://your-website.example', tables: C.tables.map(t => ({ table: t.id, url: `https://your-website.example/?t=${t.id}&k=sample` })) })
@@ -42,6 +47,10 @@ const api = DEMO ? {
   getOrder: id => http('/api/orders/' + id),
   availability: (d, t) => http(`/api/availability?date=${d}&time=${t}`),
   reserve: b => http('/api/reservations', 'POST', b),
+  cake: b => http('/api/cakes', 'POST', b),
+  menu: () => http('/api/menu'),
+  saveItem: b => http('/api/desk/menu', 'POST', b),
+  delItem: id => http('/api/desk/menu/' + id, 'DELETE'),
   desk: () => http('/api/desk'),
   status: (k, id, s) => http(`/api/desk/${k}/${id}`, 'PATCH', { status: s }),
   qr: () => http('/api/qr')
@@ -55,18 +64,18 @@ const every = (ms, fn) => { clearInterval(timer); timer = setInterval(fn, ms); f
 
 /* ---------- shared pieces ---------- */
 const nav = () => `<header class="nav"><div class="wrap">
-  <a class="logo" href="#home"><i></i>The Other Side</a>
-  <nav><a href="#home" data-go="menu">Menu</a><a href="#home" data-go="visit">Visit</a><a class="btn small" href="#home" data-go="reserve">Reserve a table</a></nav>
+  <a class="logo" href="#home">the other side<i></i></a>
+  <nav><a href="#home" data-go="menu">The counter</a><a href="#home" data-go="cake">Cakes</a><a href="#home" data-go="visit">Visit</a><a class="btn small" href="#home" data-go="reserve">Reserve a table</a></nav>
 </div></header>`;
 const demoBar = () => DEMO ? `<div class="demo"><span>Preview. Orders and bookings stay in this browser.</span>
   <span><a href="#home">Website</a><a href="#order">Table ordering</a><a href="#desk">Front desk</a><a href="#qr">QR codes</a></span></div>` : '';
 
 function menuBlock(ordering) {
   const cats = [...new Set(menu.map(x => x.cat))];
-  return `<div class="tabs" role="tablist">${cats.map((c, i) => `<button role="tab" data-cat="${c}" aria-selected="${!i}">${c}</button>`).join('')}</div>
-  <ul class="dishes">${menu.map(d => `<li data-c="${d.cat}" ${d.cat !== cats[0] ? 'hidden' : ''}>
-    <div><h3>${esc(d.name)}</h3><p>${esc(d.desc)}</p><b>${money(d.price)}</b></div>
-    ${ordering ? `<div class="step" data-id="${d.id}"></div>` : ''}</li>`).join('')}</ul>`;
+  return `<div class="tabs" role="tablist">${cats.map((c, i) => `<button role="tab" data-cat="${esc(c)}" aria-selected="${!i}">${esc(c)}</button>`).join('')}</div>
+  <ul class="dishes">${menu.map(d => `<li data-c="${esc(d.cat)}" ${d.cat !== cats[0] ? 'hidden' : ''}>
+    <div><h3>${esc(d.name)}</h3>${d.desc ? `<p>${esc(d.desc)}</p>` : ''}<b>${money(d.price)}</b></div>
+    ${d.available === false ? '<span class="soldout">Sold out</span>' : ordering ? `<div class="step" data-id="${esc(d.id)}"></div>` : ''}</li>`).join('')}</ul>`;
 }
 function wireTabs() {
   $$('.tabs button').forEach(b => b.onclick = () => {
@@ -76,33 +85,65 @@ function wireTabs() {
 }
 
 /* ---------- website ---------- */
-const art = `<svg class="art" viewBox="0 0 520 520" role="img" aria-label="A breakfast table seen from above: latte, fried egg and cinnamon roll">
-<circle cx="270" cy="270" r="235" fill="#ffd34d"/>
-<g class="float"><circle cx="215" cy="215" r="150" fill="#fff"/><circle cx="215" cy="215" r="118" fill="#e8ebf7"/>
-<rect x="318" y="193" width="82" height="44" rx="22" fill="#fff" transform="rotate(38 215 215)"/>
-<circle cx="215" cy="215" r="96" fill="#fff"/><circle cx="215" cy="215" r="80" fill="#9a552c"/>
-<path d="M215 268C150 225 150 170 188 165c15-2 24 8 27 18 3-10 12-20 27-18 38 5 38 60-27 103z" fill="#f7dfbd"/>
-<path d="M215 240c-32-24-32-48-14-50 8 0 12 5 14 10 2-5 6-10 14-10 18 2 18 26-14 50z" fill="#b97445"/></g>
-<g class="float two"><circle cx="385" cy="365" r="105" fill="#ff8fa3"/><path d="M335 340c20-45 95-45 105 5 22 40-20 85-62 68-50 5-65-40-43-73z" fill="#fff"/><circle cx="385" cy="367" r="30" fill="#ffa51f"/><circle cx="375" cy="357" r="8" fill="#ffd88a"/></g>
-<g class="float three"><circle cx="130" cy="408" r="75" fill="#fff"/><circle cx="130" cy="408" r="53" fill="#c9792f"/><path d="M130 408a10 10 0 0 1 20 0 20 20 0 0 1-40 0 30 30 0 0 1 60 0 40 40 0 0 1-80 0" fill="none" stroke="#7c3f16" stroke-width="7" stroke-linecap="round"/></g>
-</svg>`;
+const still = `<svg id="still" viewBox="0 0 1400 760" preserveAspectRatio="xMaxYMid slice" role="img" aria-label="Illustration of a sourdough loaf, croissants and espresso on a linen cloth in window light">
+   <defs>
+    <linearGradient id="oak" x2="0" y2="1"><stop stop-color="#bd915e"/><stop offset="1" stop-color="#9a6f42"/></linearGradient>
+    <radialGradient id="crust" cx=".38" cy=".3" r=".8"><stop stop-color="#e0a75c"/><stop offset=".55" stop-color="#a55f27"/><stop offset="1" stop-color="#5d2f12"/></radialGradient>
+    <radialGradient id="past" cx=".4" cy=".3" r=".75"><stop stop-color="#f2c377"/><stop offset=".7" stop-color="#c0782f"/><stop offset="1" stop-color="#87491a"/></radialGradient>
+    <radialGradient id="crema" cx=".4" cy=".35" r=".7"><stop stop-color="#c98d4e"/><stop offset=".55" stop-color="#7a421d"/><stop offset="1" stop-color="#2e170b"/></radialGradient>
+    <linearGradient id="brass" x2="1" y2="1"><stop stop-color="#ecd391"/><stop offset=".5" stop-color="#a98438"/><stop offset="1" stop-color="#dbc07a"/></linearGradient>
+    <linearGradient id="sun" x2="1" y2=".6"><stop stop-color="#fff8e6" stop-opacity=".75"/><stop offset="1" stop-color="#fff8e6" stop-opacity="0"/></linearGradient>
+    <pattern id="weave" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 2H9M2 0V9" stroke="#a5916c" stroke-width=".8" opacity=".25"/></pattern>
+    <filter id="sh" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="20" dy="26" stdDeviation="18" flood-color="#2b1709" flood-opacity=".42"/></filter>
+    <filter id="tex" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="4" seed="7"/><feColorMatrix values="0 0 0 0 .25 0 0 0 0 .12 0 0 0 0 .04 0 0 0 1.5 -.55"/><feComposite in2="SourceGraphic" operator="in"/></filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".004 .09" numOctaves="3" seed="3"/><feColorMatrix values="0 0 0 0 .2 0 0 0 0 .1 0 0 0 0 .03 0 0 0 1 -.3"/></filter>
+   </defs>
+   <rect width="1400" height="760" fill="#e8dcc5"/><rect width="1400" height="760" fill="url(#weave)"/>
+   <g><path d="M720 0H1400V760H610C665 560 640 330 720 0Z" fill="url(#oak)"/><clipPath id="wood"><path d="M720 0H1400V760H610C665 560 640 330 720 0Z"/></clipPath>
+   <g clip-path="url(#wood)"><rect x="600" width="800" height="760" filter="url(#grain)" opacity=".7"/><path d="M600 252H1400M600 538H1400" stroke="#6c4622" stroke-width="3" opacity=".55"/></g></g>
+   <g filter="url(#sh)"><path d="M760 118C900 70 1110 105 1180 215 1235 350 1180 525 1030 560 890 600 735 520 722 390 700 265 690 165 760 118Z" fill="#cdbd9e"/></g>
+   <path d="M770 140C860 220 850 400 790 505M1120 190C1050 260 1070 420 1150 470" stroke="#a8956f" stroke-width="5" fill="none" opacity=".45"/>
+   <g transform="translate(945 305) rotate(-18)"><g filter="url(#sh)"><ellipse rx="205" ry="162" fill="url(#crust)"/></g><ellipse rx="205" ry="162" filter="url(#tex)"/>
+    <path d="M-150 25C-80-95 70-112 155-35 75-55-45-22-150 25Z" fill="#e9bd7c"/><path d="M-150 25C-80-95 70-112 155-35" stroke="#4d2208" stroke-width="9" fill="none" stroke-linecap="round"/>
+    <path d="M-90 75q45-22 80 4M20 92q45-24 85-8" stroke="#e8bd80" stroke-width="7" fill="none" stroke-linecap="round"/><g id="flour" fill="#fff3da"></g></g>
+   <g transform="translate(1235 190)"><g filter="url(#sh)"><circle r="118" fill="#f5eee0"/></g><circle r="92" fill="none" stroke="#d9cbb0" stroke-width="3"/><path d="M52 18l62 25a17 17 0 0 1-12 31L45 50Z" fill="#fbf6ea"/><circle r="68" fill="#fbf6ea"/><circle r="55" fill="url(#crema)"/><path d="M-26-8C-8-34 27-27 31-6" stroke="#dca96a" stroke-width="5" fill="none" stroke-linecap="round" opacity=".8"/>
+    <g class="steam" stroke="#fffaf0" stroke-width="7" fill="none" stroke-linecap="round" opacity=".7"><path d="M-14-38c-30-30 24-45-3-80"/><path d="M20-30c-22-28 25-40 6-66"/></g></g>
+   <g id="cr" filter="url(#sh)"><g transform="translate(1185 555) rotate(-28)">
+     <ellipse cx="-118" cy="38" rx="34" ry="23" transform="rotate(38 -118 38)" fill="url(#past)"/><ellipse cx="118" cy="38" rx="34" ry="23" transform="rotate(-38 118 38)" fill="url(#past)"/>
+     <ellipse cx="-72" cy="12" rx="48" ry="52" transform="rotate(22 -72 12)" fill="url(#past)"/><ellipse cx="72" cy="12" rx="48" ry="52" transform="rotate(-22 72 12)" fill="url(#past)"/><ellipse rx="64" ry="70" fill="url(#past)"/>
+     <path d="M-36-52C-52-15-50 25-34 55M32-55C50-18 50 22 33 56M-98-18q-14 28-4 52M96-20q16 28 6 54" stroke="#8a4a18" stroke-width="4" fill="none" opacity=".65"/></g></g>
+   <g transform="translate(845 640) rotate(-14)" filter="url(#sh)"><ellipse rx="42" ry="28" fill="url(#brass)"/><rect x="34" y="-7" width="190" height="14" rx="7" fill="url(#brass)"/><ellipse rx="28" ry="17" fill="#c5a256"/></g>
+   <g id="crumbs" fill="#8d5524"></g>
+   <g style="mix-blend-mode:soft-light" fill="url(#sun)"><path d="M520 0H760L1260 760H940Z"/><path d="M850 0H980L1400 640V760Z"/></g>
+  </svg>`;
+function dress() {
+  let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const dots = (el, n, fn) => { for (let i = 0; i < n; i++) { const [x, y, r] = fn(); const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('r', r); c.setAttribute('opacity', .45 + rnd() * .5); $(el).append(c); } };
+  dots('#crumbs', 90, () => [900 + rnd() * 300 + (rnd() - .5) * 220, 575 + rnd() * 140, 1 + rnd() ** 3 * 7]);
+  dots('#flour', 130, () => { const a = rnd() * 6.28, d = Math.sqrt(rnd()); return [Math.cos(a) * d * 150, 40 + Math.sin(a) * d * 95, .5 + rnd() * 1.8]; });
+  frame();
+}
+const narrow = matchMedia('(max-width:900px)');
+function frame() { const s = $('#still'); if (s) s.setAttribute('viewBox', narrow.matches ? '660 0 740 740' : '0 0 1400 760'); }
+narrow.addEventListener('change', frame);
+const chapter = (id, num, inner) => `<section id="${id}" class="block"><div class="wrap chapter"><p class="num" aria-hidden="true">${num}</p><div>${inner}</div></div></section>`;
+const chips = (name, list) => list.map(v => `<label><input type="radio" name="${name}" value="${v}"><span>${v}</span></label>`).join('');
 
 function home() {
   const today = Core.now().date;
   app.innerHTML = `${demoBar()}${nav()}
-  <section class="hero"><div class="wrap">
-    <div><p class="kicker">${esc(C.tagline)}</p>
-      <h1>Come over to<br><em>the other side.</em></h1>
-      <p class="lead">Slow coffee, warm bakes and all the breakfast you want. Scan the code on your table and your order goes straight to our desk.</p>
-      <div class="actions"><a class="btn" href="#home" data-go="reserve">Reserve a table</a><a class="btn ghost" href="#home" data-go="menu">See the menu</a></div>
-    </div>${art}</div></section>
-  <div class="ticker" aria-hidden="true"><div>${'<span>Fresh bakes</span><span>All-day breakfast</span><span>Spanish latte</span><span>Cinnamon rolls</span><span>Halwa puri</span>'.repeat(4)}</div></div>
-  <section id="menu" class="block"><div class="wrap"><h2>On the menu</h2>${menuBlock(false)}</div></section>
-  <section class="how"><div class="wrap"><h2>Order without waiting</h2><ol>
-    <li><b>1</b><h3>Scan</h3><p>Point your phone camera at the QR code on your table.</p></li>
-    <li><b>2</b><h3>Choose</h3><p>Pick your coffee and food, and add a note if you like.</p></li>
-    <li><b>3</b><h3>Relax</h3><p>The desk gets your order at once. Watch it go from received to served.</p></li></ol></div></section>
-  <section id="reserve" class="block"><div class="wrap"><h2>Reserve a table</h2><p class="sub">Ten tables, from a window seat for two to the long table for eight.</p>
+  <section class="hero"><div class="scene">${still}<div class="wrap"><div class="copy">
+      <h1>Good mornings <em>start here.</em></h1>
+      <p class="lead">Small-batch bread, slow coffee, and cakes for the moments that deserve more care.</p>
+      <div class="actions"><a class="btn" href="#home" data-go="menu">Browse the counter</a><a class="btn ghost" href="#home" data-go="cake">Plan a cake</a></div>
+    </div></div></div>
+    <div class="wrap"><ul class="signals"><li><small>Doors open daily</small><b>${C.open}</b></li><li><small>Sourdough rhythm</small><b>${esc(C.sourdough)}</b></li><li><small>Seating</small><b>${C.tables.length} tables, ${C.tables.reduce((n, t) => n + t.seats, 0)} seats</b></li></ul></div></section>
+  ${chapter('menu', '01', `<h2>On the counter</h2>${menuBlock(false)}`)}
+  <section class="how"><div class="wrap"><h2>Order from your table</h2><ol>
+    <li><h3>Scan</h3><p>Point your phone camera at the QR code on your table.</p></li>
+    <li><h3>Choose</h3><p>Pick your coffee and food, and add a note if you like.</p></li>
+    <li><h3>Settle in</h3><p>Your order goes straight to our desk. Watch it go from received to served.</p></li></ol></div></section>
+  <section id="reserve" class="block"><div class="wrap chapter"><p class="num" aria-hidden="true">02</p><div><h2>Save yourself a seat</h2><p class="sub">Ten tables, from a window seat for two to the long table for eight.</p>
     <form id="book" novalidate>
       <div class="fields">
         <label>Date<input type="date" id="date" min="${today}" max="${Core.addDays(today, C.maxDaysAhead)}" value="${Core.slots(today).length ? today : Core.addDays(today, 1)}"></label>
@@ -118,11 +159,28 @@ function home() {
       <p class="error" id="berr" role="alert"></p>
       <button class="btn">Request reservation</button>
     </form><div id="booked" class="done" hidden></div>
-  </div></section>
-  <footer id="visit"><div class="wrap"><div><h2>Visit us</h2><p>${esc(C.address)}</p><p>${esc(C.phone)}</p></div>
+  </div></div></section>
+  ${chapter('cake', '03', `<h2>Tell us what the cake should feel like.</h2><p class="sub">Start with a mood. We will phone you to talk through the rest.</p>
+    <form id="cakef" novalidate>
+      <fieldset><legend>It should feel</legend><div class="chips">${chips('mood', ['A garden lunch', 'Quietly grand', 'Cosy and nostalgic', 'Bright and playful'])}</div></fieldset>
+      <fieldset><legend>It should taste of</legend><div class="chips">${chips('taste', ['Brown butter and pear', 'Dark chocolate and coffee', 'Lemon and elderflower', 'Pistachio and berry'])}</div></fieldset>
+      <div class="fields"><label>Date needed<input type="date" name="date" min="${Core.addDays(today, C.cakeNoticeDays)}"></label><label>People to feed<select name="people"><option>6 to 8</option><option>10 to 14</option><option>16 to 24</option><option>25 or more</option></select></label></div>
+      <div class="fields"><label>Your name<input name="name" autocomplete="name" maxlength="60"></label><label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="25"></label></div>
+      <label>The moment, in your words<textarea name="story" maxlength="300" placeholder="Dad turns sixty. He loves figs and hates fuss."></textarea></label>
+      <p class="error" id="cerr" role="alert"></p><div><button class="btn">Send cake request</button></div></form><div id="caked" class="done" role="status" hidden></div>`)}
+  <footer id="visit"><div class="wrap"><div><h2>Baked for the first good thing.</h2><p>${esc(C.tagline)}</p></div>
+    <div><h3>Visit</h3><p>${esc(C.address)}</p><p>${esc(C.phone)}</p></div>
     <div><h3>Opening hours</h3><p>Every day from ${C.open}<br>Last table booking ${C.lastBooking}</p></div>
     <div><h3>Staff</h3><p><a href="#desk">Front desk</a><br><a href="#qr">Table QR codes</a></p></div></div></footer>`;
-  wireTabs(); wireBooking();
+  wireTabs(); wireBooking(); dress();
+  $('#cakef').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, b = $('button', f); $('#cerr').textContent = ''; b.disabled = true;
+    try { const r = await api.cake(Object.fromEntries(new FormData(f))); f.hidden = true; const d = $('#caked'); d.hidden = false;
+      d.innerHTML = `<h3>Your cake note is with us</h3><p>${esc(r.mood)}, ${esc(r.taste)}, for ${r.date}. We will call ${esc(r.phone)} to talk it through.</p>`; }
+    catch (x) { $('#cerr').textContent = x.message; }
+    b.disabled = false;
+  };
 }
 
 function wireBooking() {
@@ -235,9 +293,10 @@ function login(message) {
 function desk() {
   if (!DEMO && !pin) return login();
   seen = null;
-  app.innerHTML = `${demoBar()}<header class="thead"><div class="wrap"><span class="logo"><i></i>Front desk</span><span><button class="btn small" id="manual">Add order</button> <button class="btn small ghost" id="sound">${audio ? 'Sound is on' : 'Turn on sound'}</button> <a class="btn small ghost" href="#qr">QR codes</a></span></div></header>
-    <main class="wrap deskm"><p class="error" id="derr" role="alert"></p><h2>Orders</h2><div class="cols" id="cols"></div><h2>Tables</h2><div class="floor live" id="map"></div><h2>Reservations</h2><div id="res"></div></main><dialog id="entry" aria-label="Add order"></dialog>`;
+  app.innerHTML = `${demoBar()}<header class="thead"><div class="wrap"><span class="logo"><i></i>Front desk</span><span><button class="btn small" id="manual">Add order</button> <button class="btn small ghost" id="medit">Edit menu</button> <button class="btn small ghost" id="sound">${audio ? 'Sound is on' : 'Turn on sound'}</button> <a class="btn small ghost" href="#qr">QR codes</a></span></div></header>
+    <main class="wrap deskm"><p class="error" id="derr" role="alert"></p><h2>Orders</h2><div class="cols" id="cols"></div><h2>Tables</h2><div class="floor live" id="map"></div><h2>Reservations</h2><div id="res"></div><h2>Cake requests</h2><div id="cakes"></div></main><dialog id="entry" aria-label="Add order"></dialog>`;
   $('#manual').onclick = manualOrder;
+  $('#medit').onclick = menuEditor;
   $('#sound').onclick = e => { audio = audio || new AudioContext(); audio.resume(); e.target.textContent = 'Sound is on'; beep(); };
   every(3000, refresh);
 }
@@ -254,13 +313,14 @@ async function refresh() {
   if (mine !== view) return;
   $('#derr').textContent = '';
   const fresh = data.orders.filter(o => o.status === 'new');
-  const ids = new Set([...data.orders.map(o => o.id), ...data.reservations.map(r => r.id)]);
+  const ids = new Set([...data.orders.map(o => o.id), ...data.reservations.map(r => r.id), ...(data.cakes || []).map(c => c.id)]);
   if (seen) {
     const orders = fresh.filter(o => !seen.has(o.id) && o.source !== 'desk');
     const bookings = data.reservations.filter(r => !seen.has(r.id));
-    if (orders.length || bookings.length) {
+    const cakes = (data.cakes || []).filter(c => !seen.has(c.id));
+    if (orders.length || bookings.length || cakes.length) {
       beep();
-      toast([...orders.map(o => `Table ${o.table} ordered online: ${o.items.map(i => `${i.qty} × ${i.name}`).join(', ')}`), ...bookings.map(r => `New booking: table ${r.table}, ${r.date} ${r.time}`)].join(' | '));
+      toast([...orders.map(o => `Table ${o.table} ordered online: ${o.items.map(i => `${i.qty} × ${i.name}`).join(', ')}`), ...bookings.map(r => `New booking: table ${r.table}, ${r.date} ${r.time}`), ...cakes.map(c => `New cake request for ${c.date}`)].join(' | '));
     }
   }
   seen = ids;
@@ -287,6 +347,9 @@ async function refresh() {
   const step = { pending: ['confirmed', 'Confirm'], confirmed: ['seated', 'Guests arrived'], seated: ['done', 'Finished'] };
   $('#res').innerHTML = rs.length ? `<ul class="bookings">${rs.map(r => `<li><div><b>${r.date} · ${r.time} · Table ${r.table}</b><span>${esc(r.name)}, ${r.guests} guests, ${esc(r.phone)} · code ${esc(r.code)}${r.note ? ' · ' + esc(r.note) : ''}</span></div><em class="${r.status}">${r.status}</em>
     <div><button class="btn small" data-k="reservations" data-id="${r.id}" data-s="${step[r.status][0]}">${step[r.status][1]}</button><button class="link" data-k="reservations" data-id="${r.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No upcoming reservations.</p>';
+  const cl = (data.cakes || []).filter(c => !['done', 'cancelled'].includes(c.status)).sort((a, b) => a.date.localeCompare(b.date));
+  $('#cakes').innerHTML = cl.length ? `<ul class="bookings">${cl.map(c => `<li><div><b>${c.date} · ${esc(c.taste)} · ${esc(c.people)} people</b><span>${esc(c.name)}, ${esc(c.phone)} · ${esc(c.mood)}${c.story ? ' · ' + esc(c.story) : ''}</span></div><em class="${c.status === 'new' ? 'pending' : ''}">${c.status}</em>
+    <div><button class="btn small" data-k="cakes" data-id="${c.id}" data-s="${c.status === 'new' ? 'confirmed' : 'done'}">${c.status === 'new' ? 'Confirm' : 'Finished'}</button><button class="link" data-k="cakes" data-id="${c.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No cake requests.</p>';
   $$('[data-s]').forEach(b => b.onclick = async () => {
     // cancelling needs a second click
     if (b.dataset.s === 'cancelled' && !b.dataset.sure) { b.dataset.sure = 1; return b.textContent = 'Click again to cancel'; }
@@ -297,7 +360,8 @@ async function refresh() {
 
 /* ---------- order typed in by staff ---------- */
 function manualOrder() {
-  const d = $('#entry'), cats = [...new Set(menu.map(x => x.cat))];
+  const d = $('#entry'); d.classList.remove('wide');
+  const cats = [...new Set(menu.map(x => x.cat))];
   d.innerHTML = `<form><h2>Add order</h2><label>Table<select id="mtable" required><option value="">Choose a table</option>${C.tables.map(t => `<option value="${t.id}">Table ${t.id}</option>`).join('')}</select></label>
     <div class="pick">${cats.map(c => `<h3>${c}</h3>${menu.filter(x => x.cat === c).map(x => `<label><span>${esc(x.name)}<small>${money(x.price)}</small></span><input type="number" id="q-${x.id}" data-id="${x.id}" min="0" max="20" step="1" inputmode="numeric" placeholder="0"></label>`).join('')}`).join('')}</div>
     <label>Note for the kitchen<input id="mnote" maxlength="200"></label><p class="lines total" id="mtotal" aria-live="polite">Total: ${money(0)}</p><p class="error" id="merr" role="alert"></p>
@@ -315,12 +379,55 @@ function manualOrder() {
   d.showModal();
 }
 
+/* ---------- menu editor (staff) ---------- */
+async function menuEditor() {
+  const d = $('#entry');
+  try { menu = await api.menu(); } catch (e) { return toast(e.message); }
+  const row = x => `<form class="mrow" data-id="${esc(x.id)}"><input name="name" value="${esc(x.name)}" maxlength="80" aria-label="Name"><input name="price" type="number" min="0" max="100000" step="1" inputmode="numeric" value="${x.price}" aria-label="Price in rupees">
+    <label class="chk"><input type="checkbox" name="available" ${x.available !== false ? 'checked' : ''}> On sale</label><input type="hidden" name="cat" value="${esc(x.cat)}"><input type="hidden" name="desc" value="${esc(x.desc || '')}">
+    <button class="btn small">Save</button><button type="button" class="link" data-del>Delete</button>${x.edited ? '<em class="from hand">Changed by staff</em>' : ''}</form>`;
+  d.classList.add('wide');
+  d.innerHTML = `<h2>Edit menu</h2><p class="none">Changes show on the website and the table QR menu straight away. Untick "On sale" to mark an item sold out.</p>
+    <form id="madd"><h3>Add an item</h3><div class="fields"><label>Category<input name="cat" list="mcats" required maxlength="40"></label><label>Name<input name="name" required maxlength="80"></label>
+    <label>Price (Rs)<input name="price" type="number" min="0" max="100000" step="1" inputmode="numeric" required></label><label>Description (optional)<input name="desc" maxlength="150"></label></div>
+    <datalist id="mcats"></datalist><p class="error" id="maerr" role="alert"></p><div><button class="btn small">Add to menu</button></div></form>
+    <div id="mlist"></div><div class="actions"><button type="button" class="btn ghost" id="mclose">Close</button></div>`;
+  const paint = () => {
+    const cs = [...new Set(menu.map(x => x.cat))];
+    $('#mcats').innerHTML = cs.map(c => `<option value="${esc(c)}">`).join('');
+    $('#mlist').innerHTML = cs.map(c => `<h3>${esc(c)}</h3>${menu.filter(x => x.cat === c).map(row).join('')}`).join('') || '<p class="none">The menu is empty.</p>';
+  };
+  paint();
+  $('#mclose').onclick = () => d.close();
+  $('#mlist').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, v = Object.fromEntries(new FormData(f)), b = $('.btn', f);
+    b.disabled = true;
+    try {
+      const it = await api.saveItem({ id: f.dataset.id, name: v.name, cat: v.cat, desc: v.desc, price: v.price, available: !!v.available });
+      menu = menu.map(x => x.id === it.id ? it : x); f.outerHTML = row(it); toast('Saved');
+    } catch (x) { toast(x.message); b.disabled = false; }
+  };
+  $('#mlist').onclick = async e => {
+    const x = e.target.closest('[data-del]'); if (!x) return;
+    if (!x.dataset.sure) { x.dataset.sure = 1; return x.textContent = 'Click again to delete'; }
+    const id = x.closest('form').dataset.id;
+    try { await api.delItem(id); menu = menu.filter(i => i.id !== id); paint(); toast('Deleted'); } catch (err) { toast(err.message); }
+  };
+  $('#madd').onsubmit = async e => {
+    e.preventDefault(); $('#maerr').textContent = '';
+    try { const it = await api.saveItem({ ...Object.fromEntries(new FormData(e.target)), available: true }); menu.push(it); e.target.reset(); paint(); toast('Added to the menu'); }
+    catch (x) { $('#maerr').textContent = x.message; }
+  };
+  d.showModal();
+}
+
 /* ---------- printable table QR cards ---------- */
 function qrSvg(text) {
   const q = new QRLib.QRCode(-1, QRLib.Level.M); q.addData(text); q.make();
   const n = q.getModuleCount(); let d = '';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
-  return `<svg viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#12163a"/></svg>`;
+  return `<svg viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#33231a"/></svg>`;
 }
 async function qrPage() {
   const mine = view;
@@ -337,16 +444,17 @@ async function qrPage() {
 }
 
 /* ---------- routing ---------- */
-function route() {
-  view++; clearInterval(timer); last = ''; document.title = C.name;
+async function route() {
+  const mine = ++view; clearInterval(timer); last = ''; document.title = C.name;
   const h = location.hash.slice(1);
+  if (h !== 'qr') { try { menu = await api.menu(); } catch {} if (mine !== view) return; }
   if (h === 'desk') desk(); else if (h === 'qr') qrPage(); else if (table && !DEMO || h === 'order') ordering(); else home();
   scrollTo(0, 0);
 }
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   const a = e.target.closest('[data-go]'); if (!a) return;
   e.preventDefault();
-  if (!$('#' + a.dataset.go)) { history.replaceState(null, '', '#home'); route(); }
+  if (!$('#' + a.dataset.go)) { history.replaceState(null, '', '#home'); await route(); }
   $('#' + a.dataset.go).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 });
 addEventListener('hashchange', route);

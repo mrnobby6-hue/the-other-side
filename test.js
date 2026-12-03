@@ -15,12 +15,19 @@ s.stdout.once('data', async () => {
     assert.equal((await call('/api/desk', 'GET', null, '123456'))[1].orders[0].table, 3);
     await call('/api/desk/orders/' + o.id, 'PATCH', { status: 'preparing' }, '123456');
     assert.equal((await call('/api/orders/' + o.id))[1].status, 'preparing');
+    assert.equal((await call('/api/desk/orders', 'POST', { table: 2, items }))[0], 401);
+    const [, h] = await call('/api/desk/orders', 'POST', { table: 2, items }, '123456'); assert.equal(h.source, 'desk'); assert.equal(o.source, 'online');
     const date = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
     const b = { date, time: '10:00', guests: 2, table: 1, name: 'Test Guest', phone: '03001234567' };
     assert.equal((await call('/api/reservations', 'POST', b))[0], 200);
     assert.equal((await call('/api/reservations', 'POST', { ...b, time: '11:00' }))[0], 409);
     assert.equal((await call('/api/reservations', 'POST', { ...b, time: '11:30' }))[0], 200);
     assert.equal((await call('/api/reservations', 'POST', { ...b, table: 2, guests: 5 }))[0], 400);
+    const cakeReq = { mood: 'Quietly grand', taste: 'Pistachio and berry', people: '6 to 8', name: 'Test Guest', phone: '03001234567', date: new Date(Date.now() + 20 * 864e5).toISOString().slice(0, 10) };
+    assert.equal((await call('/api/cakes', 'POST', { ...cakeReq, date }))[0], 400);
+    const [cs, ck] = await call('/api/cakes', 'POST', cakeReq); assert.equal(cs, 200);
+    assert.equal((await call('/api/desk', 'GET', null, '123456'))[1].cakes.length, 1);
+    assert.equal((await call('/api/desk/cakes/' + ck.id, 'PATCH', { status: 'confirmed' }, '123456'))[0], 200);
     assert.equal((await call('/data/secret.json'))[0], 404);
     console.log('All server checks passed');
   } catch (e) { console.error(e); process.exitCode = 1; }

@@ -13,7 +13,12 @@ Website, QR table ordering for 10 tables, online reservations and a front-desk s
 | Front desk (new orders) | http://localhost:3000/#desk |
 | Table QR cards (print) | http://localhost:3000/#qr |
 
+Orders sent from a table are marked **Online (QR)**. For a customer who orders by voice, press
+**Add order** on the desk screen.
+
 On the desk screen, click **Turn on sound** to hear new orders.
+
+Cake requests from the website appear on the front desk under **Cake requests**.
 
 ## Change your details
 Edit `lib/core.js`: menu, prices, address, phone, opening hours and table seats.
