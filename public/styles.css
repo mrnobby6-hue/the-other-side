@@ -99,3 +99,14 @@ footer h2{max-width:12ch}footer .wrap{grid-template-columns:2fr 1fr 1fr 1fr}
 
 .from.take{background:var(--ink)}.from.dine{background:var(--pink);color:var(--ink)}.svc{border:0;padding:0;margin:0 0 14px}.svc legend{font-weight:600;margin-bottom:6px}
 .rc{background:#fff;color:#000;border:1px dashed #888;padding:16px;font:.9rem/1.45 ui-monospace,Menlo,Consolas,monospace;margin-bottom:14px}.rc h2{font-size:1.3rem;text-align:center;margin:0}.rc p{margin:4px 0;text-align:center}.rc table{width:100%;border-collapse:collapse}.rc td:last-child{text-align:right;white-space:nowrap}.rc td{padding:1px 0;vertical-align:top}.rc .big td{font-weight:700}.rc hr{border:0;border-top:1px dashed #000;margin:8px 0}
+
+.spec{--glow:#f0a06b;background:radial-gradient(900px 380px at 88% 0,#4d3426 0,transparent 65%),var(--ink);color:#f4ecdd;margin-top:72px;overflow:hidden}
+.spec .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:48px;align-items:center;padding-block:84px}
+.spec-copy{position:relative;min-width:0}.spec h2{font-size:clamp(2.8rem,6vw,5rem);line-height:.95}.spec h2 em{color:var(--glow);font-weight:350}.spec .kicker{color:var(--glow);margin-bottom:.4em}.spec-copy p:last-child{max-width:30ch;font-size:1.1rem}
+.badge{width:104px;height:104px;margin-bottom:18px;animation:spin 24s linear infinite}.badge text{font:600 9.5px 'DM Sans',sans-serif;letter-spacing:.14em;fill:#f4ecdd}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spec-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:18px;min-width:0}
+.spec-card{background:var(--card);color:var(--ink);border-radius:22px;padding:22px;display:flex;flex-direction:column;gap:6px;min-width:0}.spec-card:nth-child(2){transform:translateY(-26px)}
+.spec-card h3{font-size:1.7rem;margin:6px 0 0}.spec-card p{color:var(--muted);margin:0 0 10px}.brew{width:100%;max-width:118px;height:auto}
+.spec-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.spec-foot b{color:var(--apricot);font-size:1.15rem}
+@media(max-width:900px){.spec .wrap{grid-template-columns:1fr;gap:32px;padding-block:56px}.spec-card:nth-child(2){transform:none}.badge{width:76px;height:76px;margin-bottom:12px}}

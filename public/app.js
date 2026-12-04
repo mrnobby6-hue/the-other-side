@@ -146,6 +146,23 @@ narrow.addEventListener('change', frame);
 const chapter = (id, num, inner) => `<section id="${id}" class="block"><div class="wrap chapter"><p class="num" aria-hidden="true">${num}</p><div>${inner}</div></div></section>`;
 const chips = (name, list) => list.map(v => `<label><input type="radio" name="${name}" value="${v}"><span>${v}</span></label>`).join('');
 
+const mug = '<path d="M32 98h56v20a14 14 0 0 1-14 14H46a14 14 0 0 1-14-14z" fill="#b3501f"/><path d="M88 104h6a9 9 0 0 1 0 18h-6" fill="none" stroke="#b3501f" stroke-width="5"/>';
+const brewers = {
+  v60: { blurb: 'Clean, bright and sweet. Poured by hand through a paper cone.', art: `<path d="M22 20h76L70 76H50z" fill="#e6d8bf" stroke="#33231a" stroke-width="3" stroke-linejoin="round"/><path d="M30 20h60" stroke="#33231a" stroke-width="5" stroke-linecap="round"/><path d="M60 82v10" stroke="#b4854d" stroke-width="4" stroke-dasharray="1 6" stroke-linecap="round"/>${mug}` },
+  chemex: { blurb: 'Light, clear and delicate. Brewed slowly through a thick paper filter.', art: `<path d="M36 8h48L68 58l24 62a8 8 0 0 1-7 11H35a8 8 0 0 1-7-11l24-62z" fill="#e6d8bf" stroke="#33231a" stroke-width="3" stroke-linejoin="round"/><path d="M33 112h54l5 10a6 6 0 0 1-5 9H33a6 6 0 0 1-5-9z" fill="#b3501f"/><path d="M50 54h20v12H50z" fill="#b4854d" stroke="#33231a" stroke-width="3"/>` },
+  aero: { blurb: 'Smooth and rich. Pressed by hand for a rounded cup.', art: `<rect x="42" y="4" width="36" height="10" rx="3" fill="#33231a"/><rect x="53" y="12" width="14" height="26" fill="#e6d8bf" stroke="#33231a" stroke-width="3"/><rect x="40" y="38" width="40" height="46" rx="4" fill="#e6d8bf" stroke="#33231a" stroke-width="3"/><path d="M60 86v8" stroke="#b4854d" stroke-width="4" stroke-dasharray="1 6" stroke-linecap="round"/>${mug}` },
+  cup: { blurb: '', art: `<path d="M32 50h56v40a20 20 0 0 1-20 20H52a20 20 0 0 1-20-20z" fill="#b3501f"/><path d="M88 58h6a11 11 0 0 1 0 22h-6" fill="none" stroke="#b3501f" stroke-width="5"/>` }
+};
+function specialBanner() {
+  const items = menu.filter(x => x.cat === 'Speciality Coffees');
+  if (!items.length) return '';
+  const kind = n => /v60/i.test(n) ? 'v60' : /chemex/i.test(n) ? 'chemex' : /aero/i.test(n) ? 'aero' : 'cup';
+  return `<section id="speciality" class="spec" aria-labelledby="spech"><div class="wrap"><div class="spec-copy">
+    <svg class="badge" viewBox="0 0 120 120" aria-hidden="true"><defs><path id="ring" d="M60 60m-46 0a46 46 0 1 1 92 0a46 46 0 1 1-92 0"/></defs><text><textPath href="#ring">HAND POURED · ONE CUP AT A TIME · HAND POURED · ONE CUP AT A TIME · </textPath></text></svg>
+    <p class="kicker">Brewed by hand</p><h2 id="spech">Speciality <em>coffee</em></h2><p>Choose your brew and we pour it to order.</p></div>
+    <div class="spec-cards">${items.map(d => `<article class="spec-card"><svg class="brew" viewBox="0 0 120 140" aria-hidden="true">${brewers[kind(d.name)].art}</svg><h3>${esc(d.name)}</h3><p>${esc(d.desc || brewers[kind(d.name)].blurb)}</p>
+      <div class="spec-foot"><b>${money(d.price)}</b>${d.available === false ? '<span class="soldout">Sold out</span>' : `<div class="step" data-id="${esc(d.id)}"></div>`}</div></article>`).join('')}</div></div></section>`;
+}
 function home() {
   const today = Core.now().date;
   app.innerHTML = `${demoBar()}${nav()}
@@ -155,6 +172,7 @@ function home() {
       <div class="actions"><a class="btn" href="#home" data-go="menu">Browse the counter</a><a class="btn ghost" href="#home" data-go="cake">Plan a cake</a></div>
     </div></div></div>
     <div class="wrap"><ul class="signals"><li><small>Doors open daily</small><b>${C.open}</b></li><li><small>Sourdough rhythm</small><b>${esc(C.sourdough)}</b></li><li><small>Seating</small><b>${C.tables.length} tables, ${C.tables.reduce((n, t) => n + t.seats, 0)} seats</b></li></ul></div></section>
+  ${specialBanner()}
   ${chapter('menu', '01', `<h2>On the counter</h2><p class="sub">Order ahead for pickup and pay when you collect. Sitting in? Scan the code on your table instead.</p><div id="webtrack"></div>${menuBlock(true)}`)}
   <section class="how"><div class="wrap"><h2>Order from your table</h2><ol>
     <li><h3>Scan</h3><p>Point your phone camera at the QR code on your table.</p></li>
