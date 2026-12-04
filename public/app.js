@@ -42,6 +42,7 @@ const api = DEMO ? {
   status: async (k, id, s) => keep(Core.setStatus(mem, k, id, s, rid())),
   pay: async (id, s) => keep(Core.setPayment(mem, id, s)),
   payOrder: async (id, m, c) => keep(Core.payOrder(mem, id, m, c)),
+  unavailable: async (oid, iid) => keep(Core.unavailableItem(mem, oid, iid)),
   qr: async () => ({ base: 'https://your-website.example', tables: C.tables.map(t => ({ table: t.id, url: `https://your-website.example/?t=${t.id}&k=sample` })) })
 } : {
   checkTable: (t, k) => http(`/api/table?t=${encodeURIComponent(t)}&k=${encodeURIComponent(k)}`),
@@ -59,6 +60,7 @@ const api = DEMO ? {
   status: (k, id, s) => http(`/api/desk/${k}/${id}`, 'PATCH', { status: s }),
   pay: (id, s) => http('/api/desk/reservations/' + id, 'PATCH', { payment: s }),
   payOrder: (id, m, c) => http('/api/desk/orders/' + id, 'PATCH', { pay: m, credit: c }),
+  unavailable: (oid, iid) => http('/api/desk/orders/' + oid, 'PATCH', { unavailable: iid }),
   qr: () => http('/api/qr')
 };
 
@@ -76,6 +78,8 @@ const payInfo = r => (r.payment ? `<span><b>Deposit ${money(r.payment.amount)}</
 const clock = t => new Date(t).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' });
 const svcChips = def => `<fieldset class="svc"><legend>Your order is</legend><div class="chips"><label><input type="radio" name="svc" value="dine-in" ${def === 'dine-in' ? 'checked' : ''}><span>Dine in</span></label><label><input type="radio" name="svc" value="takeaway" ${def === 'takeaway' ? 'checked' : ''}><span>Take away</span></label></div></fieldset>`;
 const svc = () => (document.querySelector('input[name=svc]:checked') || {}).value || 'dine-in';
+const unavMsg = o => o.unavailable && o.unavailable.length ? `<p class="error">Sorry, we don't have ${o.unavailable.map(u => esc(u.name)).join(', ')} right now. ${o.status === 'cancelled' ? 'Your order has been cancelled.' : 'It has been removed from your order.'}</p>` : '';
+const payLine = o => !o.pay ? '' : o.pay.when === 'counter' ? '<p class="due">Pays at the counter</p>' : `<p class="due ${o.pay.status === 'missing' ? 'late' : ''}">Paid online ${money(o.pay.amount)} · ${esc(o.pay.method)} · ref ${esc(o.pay.reference)} · ${o.pay.status === 'received' ? 'received' : o.pay.status === 'missing' ? 'NOT FOUND' : 'check your account'}</p>${o.pay.status === 'awaiting' ? `<div><button class="btn small" data-p="received" data-id="${o.id}">Payment received</button> <button class="link" data-p="missing" data-id="${o.id}">Not found</button></div>` : ''}`;
 const where = o => o.table ? 'Table ' + o.table : 'Pickup';
 const every = (ms, fn) => { clearInterval(timer); timer = setInterval(fn, ms); fn(); };
 
@@ -308,58 +312,79 @@ function steppers() {
   const c = $('#cart'), n = lines().reduce((s, l) => s + l.qty, 0);
   c.hidden = !n; c.textContent = `Review order · ${n} item${n > 1 ? 's' : ''} · ${money(sum())}`;
 }
-function reviewWeb() {
+function reviewWeb() { orderSheet(true); }
+function review() { orderSheet(false); }
+const billRows = b => `${b.service ? `<li><span>Service charge</span><b>${money(b.service)}</b></li>` : ''}${b.tax ? `<li><span>${esc(C.bill.taxLabel)}</span><b>${money(b.tax)}</b></li>` : ''}<li class="total"><span>Total</span><b>${money(b.total)}</b></li>`;
+function orderSheet(web) {
   const d = $('#sheet');
-  d.innerHTML = `<h2>Your order</h2>${svcChips('takeaway')}<ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
-    <label>Your name<input id="wname" autocomplete="name" maxlength="60"></label>
-    <label>Phone<input id="wphone" type="tel" autocomplete="tel" maxlength="25"></label>
-    <label>Pickup<select id="wpick"><option>As soon as possible</option><option>In 15 minutes</option><option>In 30 minutes</option><option>In 1 hour</option></select></label>
+  d.innerHTML = `<h2>${web ? 'Your order' : 'Table ' + table.id + ' order'}</h2>${svcChips(web ? 'takeaway' : 'dine-in')}<div id="obill"></div>
+    ${web ? `<label>Your name<input id="wname" autocomplete="name" maxlength="60"></label><label>Phone<input id="wphone" type="tel" autocomplete="tel" maxlength="25"></label>
+    <label>Pickup<select id="wpick"><option>As soon as possible</option><option>In 15 minutes</option><option>In 30 minutes</option><option>In 1 hour</option></select></label>` : ''}
+    <fieldset class="svc"><legend>How would you like to pay?</legend><div class="chips"><label><input type="radio" name="pw" value="counter" checked><span>Pay at the counter</span></label><label><input type="radio" name="pw" value="now"><span>Pay now</span></label></div></fieldset>
+    <div id="paynow" hidden><p>Send <b id="npay"></b> to one of these accounts, then enter the transaction ID.</p>
+      <ul class="methods">${C.payment.methods.map(x => `<li><b>${esc(x.name)}</b><br>${esc(x.account)}<br><small>${esc(x.holder)}</small></li>`).join('')}</ul>
+      <div class="fields"><label>How you paid<select id="opm">${C.payment.methods.map(x => `<option>${esc(x.name)}</option>`).join('')}</select></label><label>Transaction ID<input id="opref" maxlength="40" autocomplete="off"></label></div></div>
     <label>Note for the kitchen<textarea id="onote" maxlength="200" placeholder="Less sugar, no chilli…"></textarea></label><p class="error" id="oerr" role="alert"></p>
-    <div class="actions"><button class="btn" id="send">Send order to desk</button><button class="btn ghost" id="back">Add more</button></div><p><small>You pay when you collect. We may phone you to confirm.</small></p>`;
+    <div class="actions"><button class="btn" id="send">Confirm order</button><button class="btn ghost" id="back">Add more</button></div>`;
+  const paint = () => {
+    const b = Core.billOf({ items: lines(), service: svc() });
+    $('#obill').innerHTML = `<ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}${billRows(b)}</ul>`;
+    $('#npay').textContent = money(b.total);
+  };
+  paint();
+  d.onchange = () => { paint(); $('#paynow').hidden = (document.querySelector('input[name=pw]:checked') || {}).value !== 'now'; };
   d.showModal();
   $('#back').onclick = () => d.close();
   $('#send').onclick = async () => {
-    const b = $('#send'); b.disabled = true; b.textContent = 'Sending…';
+    const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
+    const now = (document.querySelector('input[name=pw]:checked') || {}).value === 'now';
+    const pay = now ? { when: 'now', method: $('#opm').value, ref: $('#opref').value } : { when: 'counter' };
+    const items = lines().map(l => ({ id: l.id, qty: l.qty }));
     try {
-      const o = await api.webOrder({ name: $('#wname').value, phone: $('#wphone').value, pickup: $('#wpick').value, service: svc(), note: $('#onote').value, items: lines().map(l => ({ id: l.id, qty: l.qty })) });
-      store.set('web', [...(store.get('web') || []), o.id].slice(-5));
-      cart = {}; d.close(); steppers(); webTrack(); $('#webtrack').scrollIntoView({ block: 'center' }); toast(`Order #${o.number} is at the desk`);
-    } catch (e) { $('#oerr').textContent = e.message; b.disabled = false; b.textContent = 'Send order to desk'; }
+      const o = await (web ? api.webOrder({ name: $('#wname').value, phone: $('#wphone').value, pickup: $('#wpick').value, service: svc(), pay, note: $('#onote').value, items })
+        : api.order({ table: table.id, key: table.key, service: svc(), pay, note: $('#onote').value, items }));
+      const k = web ? 'web' : 'mine'; store.set(k, [...(store.get(k) || []), o.id].slice(-5));
+      confirmed(o, web);
+    } catch (e) {
+      $('#oerr').textContent = e.message; btn.disabled = false; btn.textContent = 'Confirm order';
+      if (/we don't have/.test(e.message)) missing(web, e.message);
+    }
   };
+}
+async function missing(web, msg) {
+  try { menu = await api.menu(); } catch {}
+  Object.keys(cart).forEach(id => { const m = menu.find(x => x.id === id); if (!m || m.available === false) delete cart[id]; });
+  $('#sheet').close(); web ? home() : ordering();
+  toast(msg.split('.')[0] + '. We removed it from your order.');
+}
+function confirmed(o, web) {
+  const d = $('#sheet'), b = Core.billOf(o);
+  cart = {}; steppers();
+  d.innerHTML = `<h2>Order confirmed</h2><p><b>Thank you${o.customer ? ', ' + esc(o.customer.name) : ''}. Your order #${o.number} is confirmed.</b></p>
+    <p>${o.service === 'takeaway' ? 'Take away' : 'Dine in'}${o.table ? ' · Table ' + o.table : ''}<br>Ready by ${clock(o.dueAt)}</p>
+    <ul class="lines">${o.items.map(i => `<li><span>${i.qty} × ${esc(i.name)}</span><b>${money(i.price * i.qty)}</b></li>`).join('')}${billRows(b)}</ul>
+    <p>${o.pay && o.pay.when === 'now' ? `You sent ${money(o.pay.amount)} by ${esc(o.pay.method)} (ref ${esc(o.pay.reference)}). We will check the payment shortly.` : 'Pay at the counter when you are ready. Ask for your bill any time.'}</p>
+    <div class="actions"><button class="btn" id="done">Done</button></div>`;
+  $('#done').onclick = () => { d.close(); if (web) { const t = $('#webtrack'); if (t) t.scrollIntoView({ block: 'center' }); } else scrollTo({ top: 0, behavior: 'smooth' }); };
+  web ? webTrack() : tracker();
 }
 async function webTrack() {
   const mine = view, ids = store.get('web') || [];
   const got = await Promise.all(ids.map(id => api.getOrder(id).catch(() => null)));
   const box = $('#webtrack'); if (!box || mine !== view) return;
-  const steps = ['new', 'preparing', 'served'], names = ['Received', 'Preparing', 'Ready'];
+  const steps = ['new', 'preparing', 'served'], names = ['Confirmed', 'Preparing', 'Ready'];
   box.innerHTML = got.filter(o => o && o.source === 'website' && o.status !== 'paid' && Date.now() - o.createdAt < 6 * 3600e3).reverse().map(o =>
     `<article class="track"><div><b>Your order #${o.number}</b><span>${money(o.total)}</span></div>${o.dueAt ? `<p><b>Ready by ${new Date(o.dueAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })}</b></p>` : ''}<p>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}</p>
-    ${o.status === 'cancelled' ? '<p class="error">Cancelled. Please phone us.</p>' : `<ol>${names.map((n, i) => `<li class="${i <= steps.indexOf(o.status) ? 'on' : ''}">${n}</li>`).join('')}</ol>`}</article>`).join('');
-}
-function review() {
-  const d = $('#sheet');
-  d.innerHTML = `<h2>Table ${table.id} order</h2>${svcChips('dine-in')}<ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
-    <label>Note for the kitchen<textarea id="onote" maxlength="200" placeholder="Less sugar, no chilli…"></textarea></label><p class="error" id="oerr" role="alert"></p>
-    <div class="actions"><button class="btn" id="send">Send order to desk</button><button class="btn ghost" id="back">Add more</button></div>`;
-  d.showModal();
-  $('#back').onclick = () => d.close();
-  $('#send').onclick = async () => {
-    const b = $('#send'); b.disabled = true; b.textContent = 'Sending…';
-    try {
-      const o = await api.order({ table: table.id, key: table.key, service: svc(), note: $('#onote').value, items: lines().map(l => ({ id: l.id, qty: l.qty })) });
-      store.set('mine', [...(store.get('mine') || []), o.id].slice(-5));
-      cart = {}; d.close(); steppers(); tracker(); scrollTo({ top: 0, behavior: 'smooth' }); toast(`Order #${o.number} is at the desk`);
-    } catch (e) { $('#oerr').textContent = e.message; b.disabled = false; b.textContent = 'Send order to desk'; }
-  };
+    ${unavMsg(o)}${o.status === 'cancelled' ? '<p class="error">Cancelled. Please phone us.</p>' : `<ol>${names.map((n, i) => `<li class="${i <= steps.indexOf(o.status) ? 'on' : ''}">${n}</li>`).join('')}</ol>`}</article>`).join('');
 }
 async function tracker() {
   const mine = view, ids = store.get('mine') || [];
   const got = await Promise.all(ids.map(id => api.getOrder(id).catch(() => null)));
   const box = $('#mine'); if (!box || mine !== view) return;
-  const steps = ['new', 'preparing', 'served'], names = ['Received', 'Preparing', 'Served'];
+  const steps = ['new', 'preparing', 'served'], names = ['Confirmed', 'Preparing', 'Served'];
   box.innerHTML = got.filter(o => o && o.table === table.id && o.status !== 'paid' && Date.now() - o.createdAt < 6 * 3600e3).reverse().map(o =>
     `<article class="track"><div><b>Order #${o.number}</b><span>${money(o.total)}</span></div><p>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}</p>
-    ${o.status === 'cancelled' ? '<p class="error">Cancelled. Please speak to the desk.</p>' : `<ol>${names.map((n, i) => `<li class="${i <= steps.indexOf(o.status) ? 'on' : ''}">${n}</li>`).join('')}</ol>`}</article>`).join('');
+    ${unavMsg(o)}${o.status === 'cancelled' ? '<p class="error">Cancelled. Please speak to the desk.</p>' : `<ol>${names.map((n, i) => `<li class="${i <= steps.indexOf(o.status) ? 'on' : ''}">${n}</li>`).join('')}</ol>`}</article>`).join('');
 }
 
 /* ---------- front desk ---------- */
@@ -422,7 +447,7 @@ async function refresh() {
   const col = (title, status, next, label) => {
     const list = data.orders.filter(o => o.status === status).sort((x, y) => (x.dueAt || x.createdAt) - (y.dueAt || y.createdAt));
     return `<section><h3>${title} <span>${list.length}</span></h3>${list.map(o => `<article class="ticket ${status}"><header><b>${where(o)}</b><span>#${o.number} · ordered ${clock(o.createdAt)} (${ago(o.createdAt)})</span></header>
-      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : o.source === 'website' ? 'Website order' : o.source === 'booking' ? 'Booking pre-order' : 'Online (QR)'}</em><em class="from ${o.service === 'takeaway' ? 'take' : 'dine'}">${o.service === 'takeaway' ? 'Take away' : 'Dine in'}</em>${o.customer ? `<p class="cust"><b>${esc(o.customer.name)}</b>${o.customer.phone ? ' · ' + esc(o.customer.phone) : ''}${o.pickup ? '<br>Pickup: ' + esc(o.pickup) : ''}</p>` : ''}${status !== 'served' ? due(o) : ''}<ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
+      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : o.source === 'website' ? 'Website order' : o.source === 'booking' ? 'Booking pre-order' : 'Online (QR)'}</em><em class="from ${o.service === 'takeaway' ? 'take' : 'dine'}">${o.service === 'takeaway' ? 'Take away' : 'Dine in'}</em>${o.customer ? `<p class="cust"><b>${esc(o.customer.name)}</b>${o.customer.phone ? ' · ' + esc(o.customer.phone) : ''}${o.pickup ? '<br>Pickup: ' + esc(o.pickup) : ''}</p>` : ''}${status !== 'served' ? due(o) : ''}${payLine(o)}<ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}${status !== 'served' ? ` <button class="link" data-na="${o.id}:${i.id}">Not available</button>` : ''}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
       <div>${status === 'served' ? `<button class="btn small" data-bill="${o.id}">Bill and payment</button>` : `<button class="btn small" data-k="orders" data-id="${o.id}" data-s="${next}">${label}</button><button class="link" data-bill="${o.id}">Bill</button>`}${status !== 'served' ? `<button class="link" data-k="orders" data-id="${o.id}" data-s="cancelled">Cancel</button>` : ''}</div></article>`).join('') || '<p class="none">Nothing here.</p>'}</section>`;
   };
   $('#cols').innerHTML = col('New', 'new', 'preparing', 'Start preparing') + col('Preparing', 'preparing', 'served', 'Mark served') + col('Served', 'served', 'paid', 'Mark paid');
@@ -436,6 +461,12 @@ async function refresh() {
   const cl = (data.cakes || []).filter(c => !['done', 'cancelled'].includes(c.status)).sort((a, b) => a.date.localeCompare(b.date));
   $('#cakes').innerHTML = cl.length ? `<ul class="bookings">${cl.map(c => `<li><div><b>${c.date} · ${esc(c.taste)} · ${esc(c.people)} people</b><span>${esc(c.name)}, ${esc(c.phone)} · ${esc(c.mood)}${c.story ? ' · ' + esc(c.story) : ''}</span>${c.advance ? `<span><b>Advance ${money(c.advance.amount)}</b> · ${esc(c.advance.method)} · ref ${esc(c.advance.reference)} · ${c.advance.status === 'received' ? 'received' : c.advance.status === 'missing' ? 'NOT FOUND, check the account' : 'check your account'}</span>` : ''}</div><em class="${c.status === 'new' ? 'pending' : ''}">${c.status}</em>
     <div>${c.advance && c.advance.status === 'awaiting' ? `<button class="btn small" data-k="cakes" data-id="${c.id}" data-p="received">Payment received</button><button class="link" data-k="cakes" data-id="${c.id}" data-p="missing">Not found</button>` : `<button class="btn small" data-k="cakes" data-id="${c.id}" data-s="${c.status === 'new' ? 'confirmed' : 'done'}">${c.status === 'new' ? 'Confirm' : 'Finished'}</button>`}<button class="link" data-k="cakes" data-id="${c.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No cake requests.</p>';
+  $$('[data-na]').forEach(b => b.onclick = async () => {
+    if (!b.dataset.sure) { b.dataset.sure = 1; return b.textContent = 'Click again: we do not have it'; }
+    b.disabled = true;
+    try { const [oid, iid] = b.dataset.na.split(':'); await api.unavailable(oid, iid); toast('Removed and marked sold out. The customer sees a message. Refund any online payment.'); await refresh(); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  });
   $$('[data-bill]').forEach(b => b.onclick = () => {
     const o = data.orders.find(x => x.id === b.dataset.bill); if (!o) return;
     const dep = o.table ? data.reservations.find(r => r.table === o.table && r.status === 'seated' && r.payment && r.payment.status === 'received') : null;
@@ -479,7 +510,7 @@ function billHtml(o, credit) {
   return `<div class="rc"><h2>${esc(C.name)}</h2><p>${esc(C.tagline)}</p><p>${esc(C.address)}<br>${esc(C.phone)}</p><hr>
     <p><b>Bill #${o.number}</b><br>Ordered ${stamp(o.createdAt)}<br>${o.service === 'takeaway' ? 'Take away' : 'Dine in'}${o.table ? ' · Table ' + o.table : ''}${o.customer ? '<br>' + esc(o.customer.name) + (o.customer.phone ? ' · ' + esc(o.customer.phone) : '') : ''}</p><hr>
     <table>${o.items.map(i => row(`${i.qty} × ${esc(i.name)}`, money(i.price * i.qty))).join('')}</table><hr>
-    <table>${row('Subtotal', money(b.subtotal))}${b.service ? row(`Service charge (${C.bill.serviceChargePercent}%)`, money(b.service)) : ''}${b.tax ? row(`${esc(C.bill.taxLabel)} (${C.bill.taxPercent}%)`, money(b.tax)) : ''}${row('Total', money(b.total), 'big')}${b.credit ? row('Less table deposit', '- ' + money(b.credit)) + row('Amount due', money(b.due), 'big') : ''}</table>
+    <table>${row('Subtotal', money(b.subtotal))}${b.service ? row(`Service charge (${C.bill.serviceChargePercent}%)`, money(b.service)) : ''}${b.tax ? row(`${esc(C.bill.taxLabel)} (${C.bill.taxPercent}%)`, money(b.tax)) : ''}${row('Total', money(b.total), 'big')}${b.credit ? row('Less table deposit', '- ' + money(b.credit)) : ''}${b.online ? row(`Paid online (${esc(o.pay.method)})`, '- ' + money(b.online)) : ''}${b.credit || b.online ? row('Amount due', money(b.due), 'big') : ''}</table>
     ${o.paidWith ? `<hr><p>Paid by ${esc(o.paidWith)}<br>${stamp(o.paidAt)}</p>` : ''}<hr><p>${esc(C.bill.footer)}</p></div>`;
 }
 function printHtml(inner) {
@@ -492,7 +523,7 @@ function showBill(o, dep) {
   const d = $('#entry'), paid = o.status === 'paid'; d.classList.remove('wide');
   const credit = o.credit ? o.credit.amount : paid ? 0 : dep || 0;
   d.innerHTML = `<div id="rcpt"></div>${paid ? '' : `<label>Less table deposit already paid (Rs)<input id="bcredit" type="number" min="0" step="1" inputmode="numeric" value="${credit}"></label>
-    <label>Customer paid by<select id="bpay">${Core.PAY_METHODS.map(m => `<option>${m}</option>`).join('')}</select></label>`}<p class="error" id="berr2" role="alert"></p>
+    <label>Customer paid by<select id="bpay">${Core.PAY_METHODS.map(m => `<option ${o.pay && o.pay.when === 'now' && o.pay.method === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>`}${o.pay && o.pay.when === 'now' && o.pay.status !== 'received' && !paid ? '<p class="error">The online payment has not been marked as received yet.</p>' : ''}<p class="error" id="berr2" role="alert"></p>
     <div class="actions">${paid ? '' : '<button class="btn" id="bconfirm">Confirm payment</button>'}${DEMO ? '' : '<button class="btn ghost" id="bprint">Print bill</button>'}<button class="btn ghost" id="bclose">Close</button></div>`;
   const paint = () => $('#rcpt').innerHTML = billHtml(o, paid ? credit : Math.max(0, Math.floor(Number($('#bcredit').value) || 0)));
   paint(); if (!paid) $('#bcredit').oninput = paint;

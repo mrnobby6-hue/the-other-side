@@ -56,6 +56,16 @@ s.stdout.once('data', async () => {
     assert.equal((await call('/api/desk/orders/' + tk.id, 'PATCH', { pay: 'Cash' }, '123456'))[0], 400);
     assert.equal((await call('/api/desk/orders/' + wo.id, 'PATCH', { pay: 'Gold' }, '123456'))[0], 400);
     const bo = (await call('/api/desk', 'GET', null, '123456'))[1].orders.find(x => x.source === 'booking'); assert.equal(bo.credit.amount, 4400); assert.equal(core.billOf(bo).due, 4400);
+    const pk = k => ({ table: 3, key, items: [{ id: 'm2', qty: 1 }, { id: 'm3', qty: 1 }], ...k });
+    assert.equal((await call('/api/orders', 'POST', pk({ pay: { when: 'now', method: 'Easypaisa', ref: '' } })))[0], 400);
+    assert.equal((await call('/api/orders', 'POST', pk({ pay: { when: 'now', method: 'Nope', ref: 'ORD12345' } })))[0], 400);
+    const [ps, po] = await call('/api/orders', 'POST', pk({ pay: { when: 'now', method: 'Easypaisa', ref: 'ORD12345' } })); assert.equal(ps, 200); assert.equal(po.pay.amount, 1110); assert.equal(po.pay.status, 'awaiting');
+    assert.equal((await call('/api/orders', 'POST', pk({ pay: { when: 'now', method: 'Easypaisa', ref: 'ord12345' } })))[0], 400);
+    const [, pr2] = await call('/api/desk/orders/' + po.id, 'PATCH', { payment: 'received' }, '123456'); assert.equal(pr2.pay.status, 'received'); assert.equal(pr2.status, 'new'); assert.equal(core.billOf(pr2).due, 0);
+    const [, un] = await call('/api/desk/orders/' + po.id, 'PATCH', { unavailable: 'm2' }, '123456'); assert.equal(un.items.length, 1); assert.equal(un.unavailable[0].name, 'The Americano'); assert.equal(un.status, 'new');
+    assert.equal((await call('/api/menu'))[1].find(x => x.id === 'm2').available, false);
+    const [us, ue] = await call('/api/orders', 'POST', pk({})); assert.equal(us, 400); assert.ok(/we don't have/.test(ue.error));
+    const [, un2] = await call('/api/desk/orders/' + po.id, 'PATCH', { unavailable: 'm3' }, '123456'); assert.equal(un2.status, 'cancelled');
     console.log('All server checks passed');
   } catch (e) { console.error(e); process.exitCode = 1; }
   s.kill(); fs.rmSync(dir, { recursive: true, force: true });

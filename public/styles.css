@@ -110,3 +110,5 @@ footer h2{max-width:12ch}footer .wrap{grid-template-columns:2fr 1fr 1fr 1fr}
 .spec-card h3{font-size:1.7rem;margin:6px 0 0}.spec-card p{color:var(--muted);margin:0 0 10px}.brew{width:100%;max-width:118px;height:auto}
 .spec-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.spec-foot b{color:var(--apricot);font-size:1.15rem}
 @media(max-width:900px){.spec .wrap{grid-template-columns:1fr;gap:32px;padding-block:56px}.spec-card:nth-child(2){transform:none}.badge{width:76px;height:76px;margin-bottom:12px}}
+
+#sheet .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin-bottom:14px}#sheet .methods{margin:0 0 12px}

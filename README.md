@@ -20,6 +20,12 @@ On the desk screen, click **Turn on sound** to hear new orders.
 
 Cake requests from the website appear on the front desk under **Cake requests**.
 
+## Payment when ordering, confirmation and missing items
+Customers see their bill when they order and choose **Pay at the counter** or **Pay now** (Easypaisa, JazzCash or bank transfer with the transaction ID).
+Staff check pay-now orders in their account and press **Payment received** on the ticket. After ordering, customers see **Order confirmed**.
+If you do not have an item, press **Not available** next to it on the ticket. The item is removed, marked sold out on the menu, and the customer sees
+"Sorry, we don't have ... right now". If all items are removed the order is cancelled. Refund any online payment yourself.
+
 ## Speciality coffee banner
 The dark banner on the home page is built from the menu group named exactly **Speciality Coffees**. Change prices or mark items sold out with **Edit menu** and the banner updates.
 
