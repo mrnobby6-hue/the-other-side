@@ -114,7 +114,7 @@ async function api(req, url) {
   if (M === 'PATCH' && (m = p.match(/^\/api\/desk\/(orders|reservations|cakes)\/(\w+)$/))) {
     staff(req);
     const b = await body(req);
-    const row = core.setStatus(db, m[1], m[2], b.status); save(); return row;
+    const row = b.payment ? core.setPayment(db, m[2], b.payment) : core.setStatus(db, m[1], m[2], b.status, newId()); save(); return row;
   }
   if (M === 'GET' && p === '/api/qr') {
     staff(req);

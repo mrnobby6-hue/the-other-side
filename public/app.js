@@ -39,7 +39,8 @@ const api = DEMO ? {
   saveItem: async b => keep(Core.saveItem(mem, b, rid())),
   delItem: async id => { Core.deleteItem(mem, id); keep({}); },
   desk: async () => structuredClone(mem),
-  status: async (k, id, s) => keep(Core.setStatus(mem, k, id, s)),
+  status: async (k, id, s) => keep(Core.setStatus(mem, k, id, s, rid())),
+  pay: async (id, s) => keep(Core.setPayment(mem, id, s)),
   qr: async () => ({ base: 'https://your-website.example', tables: C.tables.map(t => ({ table: t.id, url: `https://your-website.example/?t=${t.id}&k=sample` })) })
 } : {
   checkTable: (t, k) => http(`/api/table?t=${encodeURIComponent(t)}&k=${encodeURIComponent(k)}`),
@@ -55,6 +56,7 @@ const api = DEMO ? {
   delItem: id => http('/api/desk/menu/' + id, 'DELETE'),
   desk: () => http('/api/desk'),
   status: (k, id, s) => http(`/api/desk/${k}/${id}`, 'PATCH', { status: s }),
+  pay: (id, s) => http('/api/desk/reservations/' + id, 'PATCH', { payment: s }),
   qr: () => http('/api/qr')
 };
 
@@ -62,6 +64,13 @@ const params = new URLSearchParams(location.search);
 let table = !DEMO && params.get('t') ? { id: Number(params.get('t')), key: params.get('k') || '' } : null;
 let cart = {}, timer = null, view = 0;
 const app = $('#app');
+const due = o => {
+  if (!o.dueAt) return '';
+  const m = Math.ceil((o.dueAt - Date.now()) / 60000), t = new Date(o.dueAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' });
+  return m > 0 ? `<p class="due ${m <= 5 ? 'soon' : ''}">Due ${t} · ${m} min left</p>` : `<p class="due late">${m === 0 ? 'Due now' : 'Overdue by ' + -m + ' min'} · was due ${t}</p>`;
+};
+const payInfo = r => (r.payment ? `<span><b>Deposit ${money(r.payment.amount)}</b> of ${money(r.total)} · ${esc(r.payment.method)} · ref ${esc(r.payment.reference)} · ${r.payment.status === 'received' ? 'received' : r.payment.status === 'missing' ? 'NOT FOUND, check the account' : 'check your account'}</span>` : '')
+  + (r.items && r.items.length ? `<span>Pre-order: ${r.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${r.orderId ? ' (sent to kitchen)' : r.preorderFailed ? ' (could not be sent, add it with Add order)' : ''}</span>` : '');
 const where = o => o.table ? 'Table ' + o.table : 'Pickup';
 const every = (ms, fn) => { clearInterval(timer); timer = setInterval(fn, ms); fn(); };
 
@@ -159,6 +168,13 @@ function home() {
         <label>Phone<input id="phone" type="tel" autocomplete="tel" maxlength="25"></label>
         <label>Note (optional)<input id="note" maxlength="200" placeholder="Birthday, high chair…"></label>
       </div>
+      <details class="pre"><summary>Pre-order food for your table (optional)</summary><div class="pick" id="pre"></div></details>
+      <div class="pay"><h3>Pay ${C.deposit.percent}% to hold your table</h3>
+        <p>Booking amount <b id="pbase"></b> <small id="pwhy"></small><br>Pay now <b id="pdep"></b></p>
+        <p><small>${esc(C.deposit.terms)} Send the amount below, then enter the transaction ID.</small></p>
+        <ul class="methods">${C.payment.methods.map(x => `<li><b>${esc(x.name)}</b><br>${esc(x.account)}<br><small>${esc(x.holder)}</small></li>`).join('')}</ul>
+        <div class="fields"><label>How you paid<select id="paym">${C.payment.methods.map(x => `<option>${esc(x.name)}</option>`).join('')}</select></label>
+        <label>Transaction ID<input id="payref" maxlength="40" autocomplete="off"></label></div></div>
       <p class="error" id="berr" role="alert"></p>
       <button class="btn">Request reservation</button>
     </form><div id="booked" class="done" hidden></div>
@@ -211,6 +227,15 @@ function wireBooking() {
     check();
   }
   date.onchange = times; time.onchange = check; guests.onchange = draw;
+  const cats = [...new Set(menu.filter(x => x.available !== false).map(x => x.cat))];
+  $('#pre').innerHTML = cats.map(c => `<h3>${esc(c)}</h3>${menu.filter(x => x.cat === c && x.available !== false).map(x => `<label><span>${esc(x.name)}<small>${money(x.price)}</small></span><input type="number" data-pre="${esc(x.id)}" min="0" max="20" step="1" inputmode="numeric" placeholder="0" aria-label="Quantity of ${esc(x.name)}"></label>`).join('')}`).join('');
+  const preItems = () => $$('#pre input').map(i => ({ id: i.dataset.pre, qty: Math.floor(Number(i.value)) || 0 })).filter(i => i.qty > 0);
+  const quoteUI = () => {
+    const q = Core.quote(preItems().map(i => ({ price: menu.find(x => x.id === i.id).price, qty: i.qty })), Number(guests.value));
+    $('#pbase').textContent = money(q.base); $('#pdep').textContent = money(q.amount);
+    $('#pwhy').textContent = q.food > q.minimum ? '(your pre-order)' : `(minimum ${money(C.deposit.minSpendPerGuest)} per guest)`;
+  };
+  $('#pre').oninput = quoteUI; guests.addEventListener('change', quoteUI); quoteUI();
   draw(); times();
   $('#book').onsubmit = async e => {
     e.preventDefault();
@@ -218,10 +243,10 @@ function wireBooking() {
     if (!chosen) return $('#berr').textContent = 'Pick a table first.';
     btn.disabled = true;
     try {
-      const r = await api.reserve({ date: date.value, time: time.value, guests: guests.value, table: chosen, name: $('#name').value, phone: $('#phone').value, note: $('#note').value });
+      const r = await api.reserve({ date: date.value, time: time.value, guests: guests.value, table: chosen, name: $('#name').value, phone: $('#phone').value, note: $('#note').value, items: preItems(), payMethod: $('#paym').value, payRef: $('#payref').value });
       $('#book').hidden = true;
       const d = $('#booked'); d.hidden = false;
-      d.innerHTML = `<h3>Request sent to the desk</h3><p>Table ${r.table} for ${r.guests} on ${r.date} at ${r.time}. We will call ${esc(r.phone)} to confirm.</p><p>Your booking code is <b>${esc(r.code)}</b></p><button class="btn" id="again">Make another booking</button>`;
+      d.innerHTML = `<h3>Request sent to the desk</h3><p>Table ${r.table} for ${r.guests} on ${r.date} at ${r.time}. We will call ${esc(r.phone)} once we have checked your payment.</p><p>Deposit sent: ${money(r.payment.amount)} by ${esc(r.payment.method)}, reference ${esc(r.payment.reference)}.</p><p>Your booking code is <b>${esc(r.code)}</b></p><button class="btn" id="again">Make another booking</button>`;
       $('#again').onclick = home2;
     } catch (x) { $('#berr').textContent = x.message; check(); }
     btn.disabled = false;
@@ -282,7 +307,7 @@ async function webTrack() {
   const box = $('#webtrack'); if (!box || mine !== view) return;
   const steps = ['new', 'preparing', 'served'], names = ['Received', 'Preparing', 'Ready'];
   box.innerHTML = got.filter(o => o && o.source === 'website' && o.status !== 'paid' && Date.now() - o.createdAt < 6 * 3600e3).reverse().map(o =>
-    `<article class="track"><div><b>Your order #${o.number}</b><span>${money(o.total)}</span></div><p>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}</p>
+    `<article class="track"><div><b>Your order #${o.number}</b><span>${money(o.total)}</span></div>${o.dueAt ? `<p><b>Ready by ${new Date(o.dueAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })}</b></p>` : ''}<p>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}</p>
     ${o.status === 'cancelled' ? '<p class="error">Cancelled. Please phone us.</p>' : `<ol>${names.map((n, i) => `<li class="${i <= steps.indexOf(o.status) ? 'on' : ''}">${n}</li>`).join('')}</ol>`}</article>`).join('');
 }
 function review() {
@@ -347,7 +372,7 @@ async function refresh() {
   const fresh = data.orders.filter(o => o.status === 'new');
   const ids = new Set([...data.orders.map(o => o.id), ...data.reservations.map(r => r.id), ...(data.cakes || []).map(c => c.id)]);
   if (seen) {
-    const orders = fresh.filter(o => !seen.has(o.id) && o.source !== 'desk');
+    const orders = fresh.filter(o => !seen.has(o.id) && !['desk', 'booking'].includes(o.source));
     const bookings = data.reservations.filter(r => !seen.has(r.id));
     const cakes = (data.cakes || []).filter(c => !seen.has(c.id));
     if (orders.length || bookings.length || cakes.length) {
@@ -369,9 +394,9 @@ async function refresh() {
     return `<div class="${cls}"><strong>${t.id}</strong><small>${label}</small></div>`;
   }).join('');
   const col = (title, status, next, label) => {
-    const list = data.orders.filter(o => o.status === status);
+    const list = data.orders.filter(o => o.status === status).sort((x, y) => (x.dueAt || x.createdAt) - (y.dueAt || y.createdAt));
     return `<section><h3>${title} <span>${list.length}</span></h3>${list.map(o => `<article class="ticket ${status}"><header><b>${where(o)}</b><span>#${o.number} · ${ago(o.createdAt)}</span></header>
-      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : o.source === 'website' ? 'Website order' : 'Online (QR)'}</em>${o.customer ? `<p class="cust"><b>${esc(o.customer.name)}</b> · ${esc(o.customer.phone)}<br>${esc(o.pickup || '')}</p>` : ''}<ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
+      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : o.source === 'website' ? 'Website order' : o.source === 'booking' ? 'Booking pre-order' : 'Online (QR)'}</em>${o.customer ? `<p class="cust"><b>${esc(o.customer.name)}</b> · ${esc(o.customer.phone)}<br>Pickup: ${esc(o.pickup || '')}</p>` : ''}${status !== 'served' ? due(o) : ''}<ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
       <div><button class="btn small" data-k="orders" data-id="${o.id}" data-s="${next}">${label}</button>${status !== 'served' ? `<button class="link" data-k="orders" data-id="${o.id}" data-s="cancelled">Cancel</button>` : ''}</div></article>`).join('') || '<p class="none">Nothing here.</p>'}</section>`;
   };
   $('#cols').innerHTML = col('New', 'new', 'preparing', 'Start preparing') + col('Preparing', 'preparing', 'served', 'Mark served') + col('Served', 'served', 'paid', 'Mark paid');
@@ -380,11 +405,12 @@ async function refresh() {
   $('#hist').innerHTML = done.length ? `<p><b>Paid in the last 24 hours: ${money(paidTotal)}</b></p><ul class="bookings">${done.map(o => `<li><div><b>#${o.number} · ${where(o)} · ${new Date(o.createdAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })} · ${money(o.total)}</b><span>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</span></div><em>${o.status}</em></li>`).join('')}</ul>` : '<p class="none">Nothing yet. Orders marked paid or cancelled appear here.</p>';
   const rs = data.reservations.filter(r => !['done', 'cancelled'].includes(r.status)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   const step = { pending: ['confirmed', 'Confirm'], confirmed: ['seated', 'Guests arrived'], seated: ['done', 'Finished'] };
-  $('#res').innerHTML = rs.length ? `<ul class="bookings">${rs.map(r => `<li><div><b>${r.date} · ${r.time} · Table ${r.table}</b><span>${esc(r.name)}, ${r.guests} guests, ${esc(r.phone)} · code ${esc(r.code)}${r.note ? ' · ' + esc(r.note) : ''}</span></div><em class="${r.status}">${r.status}</em>
-    <div><button class="btn small" data-k="reservations" data-id="${r.id}" data-s="${step[r.status][0]}">${step[r.status][1]}</button><button class="link" data-k="reservations" data-id="${r.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No upcoming reservations.</p>';
+  $('#res').innerHTML = rs.length ? `<ul class="bookings">${rs.map(r => `<li><div><b>${r.date} · ${r.time} · Table ${r.table}</b><span>${esc(r.name)}, ${r.guests} guests, ${esc(r.phone)} · code ${esc(r.code)}${r.note ? ' · ' + esc(r.note) : ''}</span>${payInfo(r)}</div><em class="${r.status}">${r.status}</em>
+    <div>${r.payment && r.payment.status === 'awaiting' ? `<button class="btn small" data-k="reservations" data-id="${r.id}" data-p="received">Payment received</button><button class="link" data-k="reservations" data-id="${r.id}" data-p="missing">Not found</button>` : `<button class="btn small" data-k="reservations" data-id="${r.id}" data-s="${step[r.status][0]}">${step[r.status][1]}</button>`}<button class="link" data-k="reservations" data-id="${r.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No upcoming reservations.</p>';
   const cl = (data.cakes || []).filter(c => !['done', 'cancelled'].includes(c.status)).sort((a, b) => a.date.localeCompare(b.date));
   $('#cakes').innerHTML = cl.length ? `<ul class="bookings">${cl.map(c => `<li><div><b>${c.date} · ${esc(c.taste)} · ${esc(c.people)} people</b><span>${esc(c.name)}, ${esc(c.phone)} · ${esc(c.mood)}${c.story ? ' · ' + esc(c.story) : ''}</span></div><em class="${c.status === 'new' ? 'pending' : ''}">${c.status}</em>
     <div><button class="btn small" data-k="cakes" data-id="${c.id}" data-s="${c.status === 'new' ? 'confirmed' : 'done'}">${c.status === 'new' ? 'Confirm' : 'Finished'}</button><button class="link" data-k="cakes" data-id="${c.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No cake requests.</p>';
+  $$('[data-p]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api.pay(b.dataset.id, b.dataset.p); await refresh(); } catch (e) { toast(e.message); b.disabled = false; } });
   $$('[data-s]').forEach(b => b.onclick = async () => {
     // cancelling needs a second click
     if (b.dataset.s === 'cancelled' && !b.dataset.sure) { b.dataset.sure = 1; return b.textContent = 'Click again to cancel'; }
