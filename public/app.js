@@ -41,6 +41,7 @@ const api = DEMO ? {
   desk: async () => structuredClone(mem),
   status: async (k, id, s) => keep(Core.setStatus(mem, k, id, s, rid())),
   pay: async (id, s) => keep(Core.setPayment(mem, id, s)),
+  payOrder: async (id, m, c) => keep(Core.payOrder(mem, id, m, c)),
   qr: async () => ({ base: 'https://your-website.example', tables: C.tables.map(t => ({ table: t.id, url: `https://your-website.example/?t=${t.id}&k=sample` })) })
 } : {
   checkTable: (t, k) => http(`/api/table?t=${encodeURIComponent(t)}&k=${encodeURIComponent(k)}`),
@@ -57,6 +58,7 @@ const api = DEMO ? {
   desk: () => http('/api/desk'),
   status: (k, id, s) => http(`/api/desk/${k}/${id}`, 'PATCH', { status: s }),
   pay: (id, s) => http('/api/desk/reservations/' + id, 'PATCH', { payment: s }),
+  payOrder: (id, m, c) => http('/api/desk/orders/' + id, 'PATCH', { pay: m, credit: c }),
   qr: () => http('/api/qr')
 };
 
@@ -71,6 +73,9 @@ const due = o => {
 };
 const payInfo = r => (r.payment ? `<span><b>Deposit ${money(r.payment.amount)}</b> of ${money(r.total)} · ${esc(r.payment.method)} · ref ${esc(r.payment.reference)} · ${r.payment.status === 'received' ? 'received' : r.payment.status === 'missing' ? 'NOT FOUND, check the account' : 'check your account'}</span>` : '')
   + (r.items && r.items.length ? `<span>Pre-order: ${r.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${r.orderId ? ' (sent to kitchen)' : r.preorderFailed ? ' (could not be sent, add it with Add order)' : ''}</span>` : '');
+const clock = t => new Date(t).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' });
+const svcChips = def => `<fieldset class="svc"><legend>Your order is</legend><div class="chips"><label><input type="radio" name="svc" value="dine-in" ${def === 'dine-in' ? 'checked' : ''}><span>Dine in</span></label><label><input type="radio" name="svc" value="takeaway" ${def === 'takeaway' ? 'checked' : ''}><span>Take away</span></label></div></fieldset>`;
+const svc = () => (document.querySelector('input[name=svc]:checked') || {}).value || 'dine-in';
 const where = o => o.table ? 'Table ' + o.table : 'Pickup';
 const every = (ms, fn) => { clearInterval(timer); timer = setInterval(fn, ms); fn(); };
 
@@ -186,6 +191,9 @@ function home() {
       <div class="fields"><label>Date needed<input type="date" name="date" min="${Core.addDays(today, C.cakeNoticeDays)}"></label><label>People to feed<select name="people"><option>6 to 8</option><option>10 to 14</option><option>16 to 24</option><option>25 or more</option></select></label></div>
       <div class="fields"><label>Your name<input name="name" autocomplete="name" maxlength="60"></label><label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="25"></label></div>
       <label>The moment, in your words<textarea name="story" maxlength="300" placeholder="Dad turns sixty. He loves figs and hates fuss."></textarea></label>
+      <div class="pay"><h3>Advance for your cake</h3><p>Pay <b>${money(C.cakeAdvance.amount)}</b> in advance to book your cake. ${esc(C.cakeAdvance.terms)} Send the amount below, then enter the transaction ID.</p>
+        <ul class="methods">${C.payment.methods.map(x => `<li><b>${esc(x.name)}</b><br>${esc(x.account)}<br><small>${esc(x.holder)}</small></li>`).join('')}</ul>
+        <div class="fields"><label>How you paid<select name="payMethod">${C.payment.methods.map(x => `<option>${esc(x.name)}</option>`).join('')}</select></label><label>Transaction ID<input name="payRef" maxlength="40" autocomplete="off"></label></div></div>
       <p class="error" id="cerr" role="alert"></p><div><button class="btn">Send cake request</button></div></form><div id="caked" class="done" role="status" hidden></div>`)}
   <footer id="visit"><div class="wrap"><div><h2>Baked for the first good thing.</h2><p>${esc(C.tagline)}</p></div>
     <div><h3>Visit</h3><p>${esc(C.address)}</p><p>${esc(C.phone)}</p></div>
@@ -197,7 +205,7 @@ function home() {
     e.preventDefault();
     const f = e.target, b = $('button', f); $('#cerr').textContent = ''; b.disabled = true;
     try { const r = await api.cake(Object.fromEntries(new FormData(f))); f.hidden = true; const d = $('#caked'); d.hidden = false;
-      d.innerHTML = `<h3>Your cake note is with us</h3><p>${esc(r.mood)}, ${esc(r.taste)}, for ${r.date}. We will call ${esc(r.phone)} to talk it through.</p>`; }
+      d.innerHTML = `<h3>Your cake note is with us</h3><p>${esc(r.mood)}, ${esc(r.taste)}, for ${r.date}. We will call ${esc(r.phone)} to talk it through.</p><p>Advance sent: ${money(r.advance.amount)} by ${esc(r.advance.method)}, reference ${esc(r.advance.reference)}. We confirm your cake once we see the payment.</p>`; }
     catch (x) { $('#cerr').textContent = x.message; }
     b.disabled = false;
   };
@@ -284,7 +292,7 @@ function steppers() {
 }
 function reviewWeb() {
   const d = $('#sheet');
-  d.innerHTML = `<h2>Your pickup order</h2><ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
+  d.innerHTML = `<h2>Your order</h2>${svcChips('takeaway')}<ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
     <label>Your name<input id="wname" autocomplete="name" maxlength="60"></label>
     <label>Phone<input id="wphone" type="tel" autocomplete="tel" maxlength="25"></label>
     <label>Pickup<select id="wpick"><option>As soon as possible</option><option>In 15 minutes</option><option>In 30 minutes</option><option>In 1 hour</option></select></label>
@@ -295,7 +303,7 @@ function reviewWeb() {
   $('#send').onclick = async () => {
     const b = $('#send'); b.disabled = true; b.textContent = 'Sending…';
     try {
-      const o = await api.webOrder({ name: $('#wname').value, phone: $('#wphone').value, pickup: $('#wpick').value, note: $('#onote').value, items: lines().map(l => ({ id: l.id, qty: l.qty })) });
+      const o = await api.webOrder({ name: $('#wname').value, phone: $('#wphone').value, pickup: $('#wpick').value, service: svc(), note: $('#onote').value, items: lines().map(l => ({ id: l.id, qty: l.qty })) });
       store.set('web', [...(store.get('web') || []), o.id].slice(-5));
       cart = {}; d.close(); steppers(); webTrack(); $('#webtrack').scrollIntoView({ block: 'center' }); toast(`Order #${o.number} is at the desk`);
     } catch (e) { $('#oerr').textContent = e.message; b.disabled = false; b.textContent = 'Send order to desk'; }
@@ -312,7 +320,7 @@ async function webTrack() {
 }
 function review() {
   const d = $('#sheet');
-  d.innerHTML = `<h2>Table ${table.id} order</h2><ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
+  d.innerHTML = `<h2>Table ${table.id} order</h2>${svcChips('dine-in')}<ul class="lines">${lines().map(l => `<li><span>${l.qty} × ${esc(l.name)}</span><b>${money(l.price * l.qty)}</b></li>`).join('')}<li class="total"><span>Total</span><b>${money(sum())}</b></li></ul>
     <label>Note for the kitchen<textarea id="onote" maxlength="200" placeholder="Less sugar, no chilli…"></textarea></label><p class="error" id="oerr" role="alert"></p>
     <div class="actions"><button class="btn" id="send">Send order to desk</button><button class="btn ghost" id="back">Add more</button></div>`;
   d.showModal();
@@ -320,7 +328,7 @@ function review() {
   $('#send').onclick = async () => {
     const b = $('#send'); b.disabled = true; b.textContent = 'Sending…';
     try {
-      const o = await api.order({ table: table.id, key: table.key, note: $('#onote').value, items: lines().map(l => ({ id: l.id, qty: l.qty })) });
+      const o = await api.order({ table: table.id, key: table.key, service: svc(), note: $('#onote').value, items: lines().map(l => ({ id: l.id, qty: l.qty })) });
       store.set('mine', [...(store.get('mine') || []), o.id].slice(-5));
       cart = {}; d.close(); steppers(); tracker(); scrollTo({ top: 0, behavior: 'smooth' }); toast(`Order #${o.number} is at the desk`);
     } catch (e) { $('#oerr').textContent = e.message; b.disabled = false; b.textContent = 'Send order to desk'; }
@@ -395,21 +403,26 @@ async function refresh() {
   }).join('');
   const col = (title, status, next, label) => {
     const list = data.orders.filter(o => o.status === status).sort((x, y) => (x.dueAt || x.createdAt) - (y.dueAt || y.createdAt));
-    return `<section><h3>${title} <span>${list.length}</span></h3>${list.map(o => `<article class="ticket ${status}"><header><b>${where(o)}</b><span>#${o.number} · ${ago(o.createdAt)}</span></header>
-      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : o.source === 'website' ? 'Website order' : o.source === 'booking' ? 'Booking pre-order' : 'Online (QR)'}</em>${o.customer ? `<p class="cust"><b>${esc(o.customer.name)}</b> · ${esc(o.customer.phone)}<br>Pickup: ${esc(o.pickup || '')}</p>` : ''}${status !== 'served' ? due(o) : ''}<ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
-      <div><button class="btn small" data-k="orders" data-id="${o.id}" data-s="${next}">${label}</button>${status !== 'served' ? `<button class="link" data-k="orders" data-id="${o.id}" data-s="cancelled">Cancel</button>` : ''}</div></article>`).join('') || '<p class="none">Nothing here.</p>'}</section>`;
+    return `<section><h3>${title} <span>${list.length}</span></h3>${list.map(o => `<article class="ticket ${status}"><header><b>${where(o)}</b><span>#${o.number} · ordered ${clock(o.createdAt)} (${ago(o.createdAt)})</span></header>
+      <em class="from ${o.source === 'desk' ? 'hand' : ''}">${o.source === 'desk' ? 'Added by staff' : o.source === 'website' ? 'Website order' : o.source === 'booking' ? 'Booking pre-order' : 'Online (QR)'}</em><em class="from ${o.service === 'takeaway' ? 'take' : 'dine'}">${o.service === 'takeaway' ? 'Take away' : 'Dine in'}</em>${o.customer ? `<p class="cust"><b>${esc(o.customer.name)}</b>${o.customer.phone ? ' · ' + esc(o.customer.phone) : ''}${o.pickup ? '<br>Pickup: ' + esc(o.pickup) : ''}</p>` : ''}${status !== 'served' ? due(o) : ''}<ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.name)}</li>`).join('')}</ul>${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}<p><b>${money(o.total)}</b></p>
+      <div>${status === 'served' ? `<button class="btn small" data-bill="${o.id}">Bill and payment</button>` : `<button class="btn small" data-k="orders" data-id="${o.id}" data-s="${next}">${label}</button><button class="link" data-bill="${o.id}">Bill</button>`}${status !== 'served' ? `<button class="link" data-k="orders" data-id="${o.id}" data-s="cancelled">Cancel</button>` : ''}</div></article>`).join('') || '<p class="none">Nothing here.</p>'}</section>`;
   };
   $('#cols').innerHTML = col('New', 'new', 'preparing', 'Start preparing') + col('Preparing', 'preparing', 'served', 'Mark served') + col('Served', 'served', 'paid', 'Mark paid');
   const done = data.orders.filter(o => ['paid', 'cancelled'].includes(o.status)).sort((a, b) => b.createdAt - a.createdAt);
   const paidTotal = done.filter(o => o.status === 'paid').reduce((t, o) => t + o.total, 0);
-  $('#hist').innerHTML = done.length ? `<p><b>Paid in the last 24 hours: ${money(paidTotal)}</b></p><ul class="bookings">${done.map(o => `<li><div><b>#${o.number} · ${where(o)} · ${new Date(o.createdAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })} · ${money(o.total)}</b><span>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</span></div><em>${o.status}</em></li>`).join('')}</ul>` : '<p class="none">Nothing yet. Orders marked paid or cancelled appear here.</p>';
+  $('#hist').innerHTML = done.length ? `<p><b>Paid in the last 24 hours: ${money(paidTotal)}</b></p><ul class="bookings">${done.map(o => `<li><div><b>#${o.number} · ${o.service === 'takeaway' ? 'Take away' : 'Dine in'} · ${where(o)} · ${new Date(o.createdAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })} · ${money(o.total)}</b><span>${o.items.map(i => `${i.qty} × ${esc(i.name)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</span></div><em>${o.status}${o.paidWith ? ' · ' + esc(o.paidWith) : ''}</em><div><button class="link" data-bill="${o.id}">View bill</button></div></li>`).join('')}</ul>` : '<p class="none">Nothing yet. Orders marked paid or cancelled appear here.</p>';
   const rs = data.reservations.filter(r => !['done', 'cancelled'].includes(r.status)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   const step = { pending: ['confirmed', 'Confirm'], confirmed: ['seated', 'Guests arrived'], seated: ['done', 'Finished'] };
   $('#res').innerHTML = rs.length ? `<ul class="bookings">${rs.map(r => `<li><div><b>${r.date} · ${r.time} · Table ${r.table}</b><span>${esc(r.name)}, ${r.guests} guests, ${esc(r.phone)} · code ${esc(r.code)}${r.note ? ' · ' + esc(r.note) : ''}</span>${payInfo(r)}</div><em class="${r.status}">${r.status}</em>
     <div>${r.payment && r.payment.status === 'awaiting' ? `<button class="btn small" data-k="reservations" data-id="${r.id}" data-p="received">Payment received</button><button class="link" data-k="reservations" data-id="${r.id}" data-p="missing">Not found</button>` : `<button class="btn small" data-k="reservations" data-id="${r.id}" data-s="${step[r.status][0]}">${step[r.status][1]}</button>`}<button class="link" data-k="reservations" data-id="${r.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No upcoming reservations.</p>';
   const cl = (data.cakes || []).filter(c => !['done', 'cancelled'].includes(c.status)).sort((a, b) => a.date.localeCompare(b.date));
-  $('#cakes').innerHTML = cl.length ? `<ul class="bookings">${cl.map(c => `<li><div><b>${c.date} · ${esc(c.taste)} · ${esc(c.people)} people</b><span>${esc(c.name)}, ${esc(c.phone)} · ${esc(c.mood)}${c.story ? ' · ' + esc(c.story) : ''}</span></div><em class="${c.status === 'new' ? 'pending' : ''}">${c.status}</em>
-    <div><button class="btn small" data-k="cakes" data-id="${c.id}" data-s="${c.status === 'new' ? 'confirmed' : 'done'}">${c.status === 'new' ? 'Confirm' : 'Finished'}</button><button class="link" data-k="cakes" data-id="${c.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No cake requests.</p>';
+  $('#cakes').innerHTML = cl.length ? `<ul class="bookings">${cl.map(c => `<li><div><b>${c.date} · ${esc(c.taste)} · ${esc(c.people)} people</b><span>${esc(c.name)}, ${esc(c.phone)} · ${esc(c.mood)}${c.story ? ' · ' + esc(c.story) : ''}</span>${c.advance ? `<span><b>Advance ${money(c.advance.amount)}</b> · ${esc(c.advance.method)} · ref ${esc(c.advance.reference)} · ${c.advance.status === 'received' ? 'received' : c.advance.status === 'missing' ? 'NOT FOUND, check the account' : 'check your account'}</span>` : ''}</div><em class="${c.status === 'new' ? 'pending' : ''}">${c.status}</em>
+    <div>${c.advance && c.advance.status === 'awaiting' ? `<button class="btn small" data-k="cakes" data-id="${c.id}" data-p="received">Payment received</button><button class="link" data-k="cakes" data-id="${c.id}" data-p="missing">Not found</button>` : `<button class="btn small" data-k="cakes" data-id="${c.id}" data-s="${c.status === 'new' ? 'confirmed' : 'done'}">${c.status === 'new' ? 'Confirm' : 'Finished'}</button>`}<button class="link" data-k="cakes" data-id="${c.id}" data-s="cancelled">Cancel</button></div></li>`).join('')}</ul>` : '<p class="none">No cake requests.</p>';
+  $$('[data-bill]').forEach(b => b.onclick = () => {
+    const o = data.orders.find(x => x.id === b.dataset.bill); if (!o) return;
+    const dep = o.table ? data.reservations.find(r => r.table === o.table && r.status === 'seated' && r.payment && r.payment.status === 'received') : null;
+    showBill(o, dep ? dep.payment.amount : 0);
+  });
   $$('[data-p]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api.pay(b.dataset.id, b.dataset.p); await refresh(); } catch (e) { toast(e.message); b.disabled = false; } });
   $$('[data-s]').forEach(b => b.onclick = async () => {
     // cancelling needs a second click
@@ -423,19 +436,54 @@ async function refresh() {
 function manualOrder() {
   const d = $('#entry'); d.classList.remove('wide');
   const cats = [...new Set(menu.map(x => x.cat))];
-  d.innerHTML = `<form><h2>Add order</h2><label>Table<select id="mtable" required><option value="">Choose a table</option>${C.tables.map(t => `<option value="${t.id}">Table ${t.id}</option>`).join('')}</select></label>
+  d.innerHTML = `<form><h2>Add order</h2>${svcChips('dine-in')}<label>Table<select id="mtable"><option value="">Choose a table</option>${C.tables.map(t => `<option value="${t.id}">Table ${t.id}</option>`).join('')}</select></label>
     <div class="pick">${cats.map(c => `<h3>${c}</h3>${menu.filter(x => x.cat === c).map(x => `<label><span>${esc(x.name)}<small>${money(x.price)}</small></span><input type="number" id="q-${x.id}" data-id="${x.id}" min="0" max="20" step="1" inputmode="numeric" placeholder="0"></label>`).join('')}`).join('')}</div>
-    <label>Note for the kitchen<input id="mnote" maxlength="200"></label><p class="lines total" id="mtotal" aria-live="polite">Total: ${money(0)}</p><p class="error" id="merr" role="alert"></p>
+    <label>Customer name (optional)<input id="mname" maxlength="60"></label><label>Note for the kitchen<input id="mnote" maxlength="200"></label><p class="lines total" id="mtotal" aria-live="polite">Total: ${money(0)}</p><p class="error" id="merr" role="alert"></p>
     <div class="actions"><button class="btn" id="msave">Save order</button><button type="button" class="btn ghost" id="mclose">Close</button></div></form>`;
   const picked = () => $$('input[data-id]', d).map(i => ({ id: i.dataset.id, qty: Number(i.value) })).filter(i => i.qty);
   $('.pick', d).oninput = () => $('#mtotal').textContent = 'Total: ' + money(picked().reduce((s, i) => s + menu.find(x => x.id === i.id).price * i.qty, 0));
   $('#mclose').onclick = () => d.close();
   $('form', d).onsubmit = async e => {
     e.preventDefault();
-    if (!$('#mtable').value) return $('#merr').textContent = 'Choose a table.';
+    if (svc() === 'dine-in' && !$('#mtable').value) return $('#merr').textContent = 'Choose a table.';
     const b = $('#msave'); b.disabled = true;
-    try { const o = await api.deskOrder({ table: Number($('#mtable').value), items: picked(), note: $('#mnote').value }); d.close(); toast(`Order #${o.number} added`); await refresh(); }
+    try { const o = await api.deskOrder({ table: Number($('#mtable').value) || undefined, service: svc(), name: $('#mname').value, items: picked(), note: $('#mnote').value }); d.close(); toast(`Order #${o.number} added`); await refresh(); }
     catch (x) { $('#merr').textContent = x.message === 'Your order is empty.' ? 'Enter a quantity for at least one item.' : x.message; b.disabled = false; }
+  };
+  d.showModal();
+}
+
+/* ---------- bill and payment (staff) ---------- */
+const stamp = t => new Date(t).toLocaleString('en-PK', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function billHtml(o, credit) {
+  const b = Core.billOf({ ...o, credit: credit ? { amount: credit } : null });
+  const row = (x, v, cls) => `<tr class="${cls || ''}"><td>${x}</td><td>${v}</td></tr>`;
+  return `<div class="rc"><h2>${esc(C.name)}</h2><p>${esc(C.tagline)}</p><p>${esc(C.address)}<br>${esc(C.phone)}</p><hr>
+    <p><b>Bill #${o.number}</b><br>Ordered ${stamp(o.createdAt)}<br>${o.service === 'takeaway' ? 'Take away' : 'Dine in'}${o.table ? ' · Table ' + o.table : ''}${o.customer ? '<br>' + esc(o.customer.name) + (o.customer.phone ? ' · ' + esc(o.customer.phone) : '') : ''}</p><hr>
+    <table>${o.items.map(i => row(`${i.qty} × ${esc(i.name)}`, money(i.price * i.qty))).join('')}</table><hr>
+    <table>${row('Subtotal', money(b.subtotal))}${b.service ? row(`Service charge (${C.bill.serviceChargePercent}%)`, money(b.service)) : ''}${b.tax ? row(`${esc(C.bill.taxLabel)} (${C.bill.taxPercent}%)`, money(b.tax)) : ''}${row('Total', money(b.total), 'big')}${b.credit ? row('Less table deposit', '- ' + money(b.credit)) + row('Amount due', money(b.due), 'big') : ''}</table>
+    ${o.paidWith ? `<hr><p>Paid by ${esc(o.paidWith)}<br>${stamp(o.paidAt)}</p>` : ''}<hr><p>${esc(C.bill.footer)}</p></div>`;
+}
+function printHtml(inner) {
+  const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0'; document.body.append(f);
+  const w = f.contentWindow; w.document.open();
+  w.document.write(`<!doctype html><title>Bill</title><style>body{font:13px/1.4 monospace;width:72mm;margin:0 auto;color:#000}h2{margin:0;text-align:center}p{margin:4px 0;text-align:center}table{width:100%;border-collapse:collapse}td:last-child{text-align:right}tr.big td{font-weight:bold;font-size:15px}hr{border:0;border-top:1px dashed #000}</style>${inner}`);
+  w.document.close(); w.focus(); w.print(); setTimeout(() => f.remove(), 2000);
+}
+function showBill(o, dep) {
+  const d = $('#entry'), paid = o.status === 'paid'; d.classList.remove('wide');
+  const credit = o.credit ? o.credit.amount : paid ? 0 : dep || 0;
+  d.innerHTML = `<div id="rcpt"></div>${paid ? '' : `<label>Less table deposit already paid (Rs)<input id="bcredit" type="number" min="0" step="1" inputmode="numeric" value="${credit}"></label>
+    <label>Customer paid by<select id="bpay">${Core.PAY_METHODS.map(m => `<option>${m}</option>`).join('')}</select></label>`}<p class="error" id="berr2" role="alert"></p>
+    <div class="actions">${paid ? '' : '<button class="btn" id="bconfirm">Confirm payment</button>'}${DEMO ? '' : '<button class="btn ghost" id="bprint">Print bill</button>'}<button class="btn ghost" id="bclose">Close</button></div>`;
+  const paint = () => $('#rcpt').innerHTML = billHtml(o, paid ? credit : Math.max(0, Math.floor(Number($('#bcredit').value) || 0)));
+  paint(); if (!paid) $('#bcredit').oninput = paint;
+  $('#bclose').onclick = () => d.close();
+  if (!DEMO) $('#bprint').onclick = () => printHtml($('#rcpt').innerHTML);
+  if (!paid) $('#bconfirm').onclick = async () => {
+    const btn = $('#bconfirm'); btn.disabled = true;
+    try { const r = await api.payOrder(o.id, $('#bpay').value, Math.floor(Number($('#bcredit').value) || 0)); d.close(); toast(`Order #${r.number} paid by ${r.paidWith}`); await refresh(); }
+    catch (e) { $('#berr2').textContent = e.message; btn.disabled = false; }
   };
   d.showModal();
 }
