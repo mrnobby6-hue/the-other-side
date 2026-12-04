@@ -20,9 +20,39 @@ On the desk screen, click **Turn on sound** to hear new orders.
 
 Cake requests from the website appear on the front desk under **Cake requests**.
 
+## Speciality coffee banner
+The dark banner on the home page is built from the menu group named exactly **Speciality Coffees**. Change prices or mark items sold out with **Edit menu** and the banner updates.
+
+## Dine in and take away
+Every order is marked **Dine in** or **Take away** with the time it was ordered. Customers choose when they order. Staff can add
+a take-away order without a table from **Add order**.
+
+## Bills and payment
+On the front desk press **Bill and payment** on a served order. The bill lists the items, the order time, dine in or take away,
+the table, and any table deposit already paid. Choose how the customer paid (cash, card, Easypaisa, JazzCash or bank transfer),
+press **Confirm payment**, and **Print bill**. Paid bills stay under **Finished orders** for 24 hours.
+Set `serviceChargePercent` and `taxPercent` in `lib/core.js` under `bill` (both start at 0).
+
+## Cake advance
+Cake requests ask for an advance (`cakeAdvance` in `lib/core.js`, Rs 2,000 to start). Staff check the payment and press **Payment received**.
+
+## Table deposits
+Reservations ask for a deposit (50% of the booking amount). The booking amount is the pre-ordered food, or the
+minimum spend per guest (`minSpendPerGuest`), whichever is higher. The customer sends the deposit to one of your
+accounts and enters the transaction ID. **Staff must check the payment in the Easypaisa, JazzCash or bank app**
+and press **Payment received** on the desk, which confirms the booking. Press **Not found** if it did not arrive.
+When guests arrive and you press **Guests arrived**, their pre-ordered food is sent to the kitchen as an order.
+Put your real account details in `payment` in `lib/core.js`. This is not automatic card payment.
+
 ## Change your details
-Edit `lib/core.js`: menu, prices, address, phone, opening hours and table seats.
-The menu, prices and seat counts supplied are examples. Restart the server after editing.
+**Menu and prices:** press **Edit menu** on the front desk. You can change a name or price, add or delete items,
+and untick **On sale** to mark an item sold out. Changes appear on the website and the table QR menu at once.
+(`lib/core.js` only holds the starting menu, used the first time the server starts.)
+
+**Countdown:** every order shows when it is due on the front desk. Website pickup orders use the time the customer chose.
+Table orders use `prepMinutes` in `lib/core.js` (10 minutes to start).
+
+**Address, phone, opening hours and table seats:** edit `lib/core.js` and restart the server. The values supplied are examples.
 
 ## Going live
 * **Café Wi-Fi only (testing):** open the QR page and print. Phones must be on the same Wi-Fi.

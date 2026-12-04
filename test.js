@@ -1,4 +1,5 @@
 // run: node test.js  (starts a temporary server)
+const core = require('./lib/core');
 const { spawn } = require('child_process'), assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-')), B = 'http://127.0.0.1:3987';
 const s = spawn('node', [path.join(__dirname, 'server.js')], { env: { ...process.env, PORT: 3987, DATA_DIR: dir, DESK_PIN: '123456' } });
@@ -18,14 +19,22 @@ s.stdout.once('data', async () => {
     assert.equal((await call('/api/desk/orders', 'POST', { table: 2, items }))[0], 401);
     const [, h] = await call('/api/desk/orders', 'POST', { table: 2, items }, '123456'); assert.equal(h.source, 'desk'); assert.equal(o.source, 'online');
     const date = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
-    const b = { date, time: '10:00', guests: 2, table: 1, name: 'Test Guest', phone: '03001234567' };
-    assert.equal((await call('/api/reservations', 'POST', b))[0], 200);
+    const b = { date, time: '10:00', guests: 2, table: 1, name: 'Test Guest', phone: '03001234567', payMethod: 'Easypaisa', payRef: 'TXN1001' };
+    const [rs0, rv0] = await call('/api/reservations', 'POST', b); assert.equal(rs0, 200); assert.equal(rv0.payment.amount, 1000); assert.equal(rv0.payment.status, 'awaiting');
+    assert.equal((await call('/api/reservations', 'POST', { ...b, table: 3, payRef: '' }))[0], 400);
+    assert.equal((await call('/api/reservations', 'POST', { ...b, table: 3 }))[0], 400);
+    const [rs3, rv3] = await call('/api/reservations', 'POST', { ...b, table: 3, payRef: 'TXN2001', items: [{ id: 'm1', qty: 20 }] }); assert.equal(rs3, 200); assert.equal(rv3.payment.amount, 4400);
+    const [, pr] = await call('/api/desk/reservations/' + rv3.id, 'PATCH', { payment: 'received' }, '123456'); assert.equal(pr.status, 'confirmed'); assert.equal(pr.payment.status, 'received');
+    await call('/api/desk/reservations/' + rv3.id, 'PATCH', { status: 'seated' }, '123456');
+    assert.ok((await call('/api/desk', 'GET', null, '123456'))[1].orders.some(x => x.source === 'booking' && x.table === 3 && x.items[0].qty === 20));
     assert.equal((await call('/api/reservations', 'POST', { ...b, time: '11:00' }))[0], 409);
-    assert.equal((await call('/api/reservations', 'POST', { ...b, time: '11:30' }))[0], 200);
+    assert.equal((await call('/api/reservations', 'POST', { ...b, time: '11:30', payRef: 'TXN1002' }))[0], 200);
     assert.equal((await call('/api/reservations', 'POST', { ...b, table: 2, guests: 5 }))[0], 400);
-    const cakeReq = { mood: 'Quietly grand', taste: 'Pistachio and berry', people: '6 to 8', name: 'Test Guest', phone: '03001234567', date: new Date(Date.now() + 20 * 864e5).toISOString().slice(0, 10) };
+    const cakeReq = { mood: 'Quietly grand', taste: 'Pistachio and berry', people: '6 to 8', payMethod: 'Easypaisa', payRef: 'CAKE0001', name: 'Test Guest', phone: '03001234567', date: new Date(Date.now() + 20 * 864e5).toISOString().slice(0, 10) };
     assert.equal((await call('/api/cakes', 'POST', { ...cakeReq, date }))[0], 400);
-    const [cs, ck] = await call('/api/cakes', 'POST', cakeReq); assert.equal(cs, 200);
+    const [cs, ck] = await call('/api/cakes', 'POST', cakeReq); assert.equal(cs, 200); assert.equal(ck.advance.amount, 2000);
+    assert.equal((await call('/api/cakes', 'POST', cakeReq))[0], 400);
+    assert.equal((await call('/api/desk/cakes/' + ck.id, 'PATCH', { payment: 'received' }, '123456'))[1].status, 'confirmed');
     assert.equal((await call('/api/desk', 'GET', null, '123456'))[1].cakes.length, 1);
     assert.equal((await call('/api/desk/cakes/' + ck.id, 'PATCH', { status: 'confirmed' }, '123456'))[0], 200);
     assert.equal((await call('/data/secret.json'))[0], 404);
@@ -38,8 +47,15 @@ s.stdout.once('data', async () => {
     assert.equal((await call('/api/orders', 'POST', { table: 3, key, items: [{ id: ni.id, qty: 1 }] }))[0], 400);
     assert.equal((await call('/api/desk/menu/' + ni.id, 'DELETE', null, '123456'))[0], 200);
     assert.equal((await call('/api/web-orders', 'POST', { items, name: 'A', phone: '1' }))[0], 400);
-    const [ws, wo] = await call('/api/web-orders', 'POST', { items, name: 'Web Guest', phone: '03001234567', pickup: 'In 15 minutes' }); assert.equal(ws, 200); assert.equal(wo.table, null); assert.equal(wo.source, 'website');
+    const [ws, wo] = await call('/api/web-orders', 'POST', { items, name: 'Web Guest', phone: '03001234567', pickup: 'In 15 minutes' }); assert.equal(ws, 200); assert.equal(wo.table, null); assert.ok(wo.dueAt > Date.now() + 14 * 60000 && wo.dueAt < Date.now() + 16 * 60000); assert.ok(h.dueAt > Date.now() + 9 * 60000); assert.equal(wo.source, 'website');
     assert.ok((await call('/api/desk', 'GET', null, '123456'))[1].orders.some(x => x.id === wo.id && x.customer.name === 'Web Guest'));
+    assert.equal(wo.service, 'takeaway'); assert.equal(o.service, 'dine-in');
+    const [, tk] = await call('/api/desk/orders', 'POST', { service: 'takeaway', name: 'Walk', items }, '123456'); assert.equal(tk.table, null); assert.equal(tk.customer.name, 'Walk'); assert.equal(tk.service, 'takeaway');
+    assert.equal((await call('/api/desk/orders', 'POST', { items }, '123456'))[0], 400);
+    const [bs, paid] = await call('/api/desk/orders/' + tk.id, 'PATCH', { pay: 'Cash' }, '123456'); assert.equal(bs, 200); assert.equal(paid.status, 'paid'); assert.equal(paid.paidWith, 'Cash'); assert.equal(paid.bill.total, 880);
+    assert.equal((await call('/api/desk/orders/' + tk.id, 'PATCH', { pay: 'Cash' }, '123456'))[0], 400);
+    assert.equal((await call('/api/desk/orders/' + wo.id, 'PATCH', { pay: 'Gold' }, '123456'))[0], 400);
+    const bo = (await call('/api/desk', 'GET', null, '123456'))[1].orders.find(x => x.source === 'booking'); assert.equal(bo.credit.amount, 4400); assert.equal(core.billOf(bo).due, 4400);
     console.log('All server checks passed');
   } catch (e) { console.error(e); process.exitCode = 1; }
   s.kill(); fs.rmSync(dir, { recursive: true, force: true });
